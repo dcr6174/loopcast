@@ -31,13 +31,13 @@ Enable **Automatic subtitles** in capture setup and select the **Spoken language
 | Spoken language | Recognition |
 | --- | --- |
 | English, including India, US and UK | These choices share the English Whisper Small model. The selected region is stored on the caption track. **Faster download** selects Whisper Base. |
-| Telugu · తెలుగు | The dedicated Koyal Telugu recognizer generates timed captions in Telugu script. Its first download is about 201 MB. |
-| Hindi, Tamil, Kannada, Malayalam, Marathi, Bengali, Gujarati and Urdu | Multilingual Whisper transcribes in the selected language. |
+| Telugu · తెలుగు, Hindi, Kannada and Malayalam | Each language has a dedicated Koyal recognizer that writes timed captions in its own script. The first download is about 201 MB per selected language. |
+| Tamil, Marathi, Bengali, Gujarati and Urdu | Multilingual Whisper transcribes in the selected language. |
 | Spanish, French, German, Portuguese, Arabic, Chinese, Japanese, Korean and Italian | The same multilingual model is reused across these languages. |
 
-Speech runs on your device. Models download from Hugging Face and are cached when browser storage permits. English and multilingual Whisper use WebGPU or WebAssembly. The Telugu recognizer uses WebAssembly. Select **Edit captions** to correct names or misheard words while keeping the timestamps. Saved corrections appear during playback and in subsequent downloads.
+Speech runs on your device. Models download from Hugging Face and are cached when browser storage permits. English and multilingual Whisper use WebGPU or WebAssembly. Koyal uses WebAssembly. Select **Edit captions** to correct names or misheard words while keeping the timestamps. Saved corrections appear during playback and in subsequent downloads.
 
-Telugu recognition uses Adalat AI’s Koyal Telugu ASR and its NeMo audio front end. The ONNX weights are licensed under CC BY 4.0. [Original model and references](https://huggingface.co/adalat-ai/koyal-te-120m-1.0) · [ONNX release](https://huggingface.co/adalat-ai/koyal-te-120m-1.0-onnx) · [Browser reference implementation](https://huggingface.co/spaces/adalat-ai/Koyal-browser-demo) · [License](https://creativecommons.org/licenses/by/4.0/)
+Loopcast uses Adalat AI’s Koyal speech models and NeMo audio front end for Telugu, Hindi, Kannada and Malayalam. The ONNX weights are licensed under CC BY 4.0. [Original model and references](https://huggingface.co/adalat-ai/koyal-te-120m-1.0) · [Telugu](https://huggingface.co/adalat-ai/koyal-te-120m-1.0-onnx) · [Hindi](https://huggingface.co/adalat-ai/koyal-hi-120m-1.0-onnx) · [Kannada](https://huggingface.co/adalat-ai/koyal-kn-120m-1.0-onnx) · [Malayalam](https://huggingface.co/adalat-ai/koyal-ml-120m-1.0-onnx) · [Browser reference implementation](https://huggingface.co/spaces/adalat-ai/Koyal-browser-demo) · [License](https://creativecommons.org/licenses/by/4.0/)
 
 The player and video exporter include the Noto Sans Telugu font. [Font license](public/licenses/noto-sans-telugu.txt)
 
