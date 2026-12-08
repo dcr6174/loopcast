@@ -22,7 +22,7 @@ export interface DownloadItem {
   type: string;
   /** Estimated size in bytes, or undefined when unknown. */
   size?: number;
-  /** True when the file is produced by re-encoding in real time. */
+  /** True when the file is prepared on demand. */
   slow?: boolean;
   disabled?: boolean;
   reason?: string;

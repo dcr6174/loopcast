@@ -74,6 +74,20 @@ export function frameToJpeg(source: CanvasImageSource & { videoWidth?: number; v
   return new Promise((resolve) => c.toBlob((b) => resolve(b ?? undefined), 'image/jpeg', 0.78));
 }
 
+/** Preserve the recording if this browser lacks a codec needed to rebuild its audio. */
+export async function prepareRecordedAudio(blob: Blob, screen: Blob | undefined, duration: number, hasAudio: boolean) {
+  if (hasAudio) {
+    try {
+      const { repairRecordingAudio } = await import('./timedMedia');
+      const fixed = await repairRecordingAudio(blob, screen);
+      return { blob: fixed.blob, screen: fixed.screen, duration: fixed.duration, timingRepaired: true };
+    } catch (error) {
+      console.warn('Saving captured tracks with their original timing.', error);
+    }
+  }
+  return { blob, screen, duration, timingRepaired: false };
+}
+
 export interface EncodeOptions {
   /** Seconds. */
   start: number;
@@ -86,14 +100,22 @@ export interface EncodeOptions {
   onProgress?: (fraction: number) => void;
   signal?: AbortSignal;
   captions?: Segment[];
+  timingRepaired?: boolean;
 }
 
-/**
- * Re-encodes a range by playing it in a <video> element and recording its captureStream() with
- * MediaRecorder. This is a real re-encode and takes as long as the clip plays.
- * Audio goes through Web Audio so it records silently (nothing comes out of the speakers).
- */
+/** Use the file's presentation timestamps when the browser supports offline encoding. */
 export async function reencodeRange(blob: Blob, o: EncodeOptions): Promise<Blob> {
+  o.signal?.throwIfAborted();
+  if (o.video && typeof VideoDecoder !== 'undefined') {
+    try {
+      const { timedMedia } = await import('./timedMedia');
+      return (await timedMedia(blob, o)).blob;
+    } catch (error) {
+      o.signal?.throwIfAborted();
+      console.warn('Timestamp-based export unavailable. Using playback capture.', error);
+    }
+  }
+  // Compatibility path for devices without the necessary WebCodecs decoder or encoder.
   const { video, url } = makeVideo(blob);
   let ctx: AudioContext | undefined;
   let recorder: MediaRecorder | undefined;
