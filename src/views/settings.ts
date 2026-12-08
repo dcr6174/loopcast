@@ -1,4 +1,5 @@
 import { deleteEverything, listRecordings, storageEstimate } from '../db';
+import { withOwnership } from '../ownership';
 import { confirmDialog, h, openModal, toast } from '../dom';
 import { icon } from '../icons';
 import { formatSize } from '../lib/format';
@@ -60,7 +61,7 @@ export function openSettings(onChange: () => void): void {
     const ok = await confirmDialog({ title: 'Delete everything?', message: 'All recordings, transcripts and settings in this browser will be erased. This cannot be undone.', confirm: 'Delete everything', danger: true });
     if (!ok) return;
     try {
-      await deleteEverything();
+      await withOwnership(deleteEverything);
       clearPrefs();
       toast('Everything was deleted.');
       m.close();
