@@ -1,6 +1,6 @@
 import {
   BlobSource, Conversion, EncodedPacketSink, Input, WEBM, MP4, Mp4OutputFormat, Output, Quality,
-  StreamTarget, WebMOutputFormat, type ConversionAudioOptions, type ConversionVideoOptions,
+  getFirstEncodableAudioCodec, StreamTarget, WebMOutputFormat, type ConversionAudioOptions, type ConversionVideoOptions,
 } from 'mediabunny';
 import { captionPainter } from './captionVideo';
 import type { EncodeOptions } from './media';
@@ -47,9 +47,15 @@ export async function timedMedia(blob: Blob, options: EncodeOptions, wholeFile =
       if (!track) throw new Error('Missing audio track.');
       const codec = await track.getCodec();
       const rate = await track.getSampleRate();
+      const quality = new Quality({ bitrate: 128000 });
+      const encoder = await getFirstEncodableAudioCodec(mp4 ? (codec === 'opus' ? ['opus', 'aac'] : ['aac', 'opus']) : ['opus'], {
+        quality, sampleRate: rate, numberOfChannels: await track.getNumberOfChannels(),
+      });
+      if (!encoder) throw new Error('This browser needs an AAC or Opus encoder to repair the audio.');
+      audioOptions.codec = encoder;
       if (codec === 'opus' || codec === 'aac') clock = new PacketClock(new EncodedPacketSink(track), options.start);
       audioOptions.forceTranscode = true;
-      audioOptions.quality = new Quality({ bitrate: 128000 });
+      audioOptions.quality = quality;
       audioOptions.process = async sample => {
         // Resampled blocks no longer correspond one-to-one with source packets.
         const stamp = clock && sample.sampleRate === rate ? await clock.timestamp(sample.timestamp) : sample.timestamp;
