@@ -4,6 +4,7 @@ import { deleteRecording, getBlob, getMeta, saveNewRecording, screenKey, updateM
 import { clear, confirmDialog, h, openModal, toast, announce } from '../dom';
 import { icon } from '../icons';
 import { formatDuration, formatPrecise, formatSize } from '../lib/format';
+import { CAPTION_LANGUAGES, captionLanguage } from '../models';
 import { normalizeCues, trimCues } from '../lib/subtitles';
 import { activeSegmentIndex } from '../lib/search';
 import { isTypingTarget, resolveShortcut, SPEEDS, stepSpeed } from '../lib/shortcuts';
@@ -236,7 +237,8 @@ export async function renderPlayer(root: HTMLElement, id: string, goHome: () => 
 
   // ---- Captions -------------------------------------------------------------------------
   let captionsOn = loadPrefs().captions;
-  const nativeCaptions = typeof VTTCue === 'function' ? video.addTextTrack('captions', 'English', 'en') : undefined;
+  const captionTracks = new Map<string, TextTrack>();
+  let nativeCaptions: TextTrack | undefined;
   let loadedTranscript: typeof meta.transcript;
   const paintCaption = () => {
     const segs = meta.transcript?.segments;
@@ -251,7 +253,16 @@ export async function renderPlayer(root: HTMLElement, id: string, goHome: () => 
   };
   const paintCC = () => {
     const has = !!meta.transcript?.segments.length;
-    if (nativeCaptions) {
+    if (has && typeof VTTCue === 'function') {
+      const language = captionLanguage(meta.transcript?.language);
+      if (nativeCaptions?.language !== language) {
+        if (nativeCaptions) {
+          for (const cue of Array.from(nativeCaptions.cues ?? [])) nativeCaptions.removeCue(cue);
+          nativeCaptions.mode = 'disabled';
+        }
+        nativeCaptions = captionTracks.get(language) ?? video.addTextTrack('captions', CAPTION_LANGUAGES[language], language);
+        captionTracks.set(language, nativeCaptions);
+      }
       if (loadedTranscript !== meta.transcript) {
         nativeCaptions.mode = 'hidden';
         for (const cue of Array.from(nativeCaptions.cues ?? [])) nativeCaptions.removeCue(cue);
@@ -260,11 +271,11 @@ export async function renderPlayer(root: HTMLElement, id: string, goHome: () => 
         }
         loadedTranscript = meta.transcript;
       }
-      nativeCaptions.mode = captionsOn && has ? 'showing' : 'disabled';
-    }
+      nativeCaptions.mode = captionsOn ? 'showing' : 'disabled';
+    } else if (nativeCaptions) nativeCaptions.mode = 'disabled';
     ccBtn.disabled = !has && !meta.hasAudio;
     ccBtn.setAttribute('aria-pressed', String(has && captionsOn));
-    ccBtn.title = has ? 'Captions (C)' : meta.hasAudio ? 'Set up English subtitles' : 'No audio in this recording';
+    ccBtn.title = has ? 'Captions (C)' : meta.hasAudio ? 'Set up subtitles' : 'No audio in this recording';
   };
   const toggleCaptions = () => {
     if (!meta.transcript?.segments.length) {

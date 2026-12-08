@@ -1,11 +1,12 @@
 // Transcript tab: Transcribe button with progress, searchable list, exports.
 import { updateMeta, getBlob, type Meta, type Transcript } from '../db';
-import { download, h, toast, announce, confirmDialog } from '../dom';
+import { download, h, toast, announce } from '../dom';
 import { icon } from '../icons';
 import { formatSize, safeFileName } from '../lib/format';
 import { highlightParts, searchSegments } from '../lib/search';
 import { shortStamp, toSRT, toTXT, toVTT, type Segment } from '../lib/subtitles';
-import { MODELS, type ModelKey } from '../models';
+import { CAPTION_LANGUAGES, captionLanguage, speechModel } from '../models';
+import { subtitleControls } from './captionControls';
 import { loadPrefs, savePrefs } from '../prefs';
 import { startTranscription, type TranscribeJob } from '../transcribe';
 
@@ -27,7 +28,8 @@ export function createTranscriptPanel(meta: Meta, hooks: { onSeek(t: number): vo
   let listEl: HTMLElement | undefined;
   let lineEls: HTMLElement[] = [];
 
-  const modelKey = (): ModelKey => loadPrefs().transcribeModel;
+  let language = captionLanguage(meta.transcript?.language ?? loadPrefs().captionLanguage);
+  let quality = loadPrefs().captionQuality;
 
   function renderStart() {
     root.replaceChildren();
@@ -37,21 +39,14 @@ export function createTranscriptPanel(meta: Meta, hooks: { onSeek(t: number): vo
       );
       return;
     }
-    const prefs = loadPrefs();
-    const seg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Transcription quality' });
-    (['tiny', 'base'] as ModelKey[]).forEach((k) => {
-      const input = h('input', { type: 'radio', name: 'tmodel', id: `tm-${k}`, value: k, checked: prefs.transcribeModel === k });
-      input.addEventListener('change', () => {
-        const p = loadPrefs();
-        p.transcribeModel = k;
-        savePrefs(p);
-        hint.textContent = hintText(k);
-      });
-      seg.append(input, h('label', { for: `tm-${k}` }, k === 'tiny' ? 'Fast' : 'Better'));
+    const controls = subtitleControls(language, quality, selected => {
+      language = selected;
+      savePrefs({ ...loadPrefs(), captionLanguage: selected });
+    }, selected => {
+      quality = selected;
+      savePrefs({ ...loadPrefs(), captionQuality: selected });
     });
-    const hintText = (k: ModelKey) => `${MODELS[k].size}. English speech. Downloaded once, then kept in your browser.`;
-    const hint = h('p', { class: 'hint' }, hintText(prefs.transcribeModel));
-    const go = h('button', { class: 'btn primary', type: 'button', id: 'transcribe-btn' }, 'Generate English subtitles');
+    const go = h('button', { class: 'btn primary', type: 'button', id: 'transcribe-btn' }, meta.transcript ? 'Replace subtitles' : 'Generate subtitles');
     go.addEventListener('click', start);
     root.append(
       h(
@@ -60,10 +55,10 @@ export function createTranscriptPanel(meta: Meta, hooks: { onSeek(t: number): vo
         icon('captions', 24),
         h('h3', null, 'Subtitles and transcript'),
         h('p', null, 'Turn the speech into text you can search, click to jump, and export. It runs on this device.'),
-        seg,
-        hint,
+        controls,
         go,
-        h('p', { class: 'hint fine' }, 'The only network request Loopcast ever makes is this one-time model download from Hugging Face.'),
+        meta.transcript ? h('button', { type: 'button', class: 'btn ghost sm', onclick: renderReady }, 'Keep current subtitles') : null,
+        h('p', { class: 'hint fine' }, 'Speech models download from Hugging Face on first use and are cached in this browser.'),
       ),
     );
   }
@@ -107,10 +102,10 @@ export function createTranscriptPanel(meta: Meta, hooks: { onSeek(t: number): vo
       toast('The recording file is missing from this browser.', 'error');
       return;
     }
-    const model = modelKey();
+    const model = speechModel(language, quality);
     let downloadFrac: number | undefined;
     renderWorking('Preparing the audio…');
-    job = startTranscription(blob, model, {
+    job = startTranscription(blob, quality, language, {
       onStatus: (m) => renderWorking(m, downloadFrac !== undefined && downloadFrac < 1 ? downloadFrac : undefined),
       onDownload: (loaded, total) => {
         downloadFrac = total ? loaded / total : undefined;
@@ -124,7 +119,7 @@ export function createTranscriptPanel(meta: Meta, hooks: { onSeek(t: number): vo
     try {
       const out = await job.promise;
       if (disposed) return;
-      const transcript: Transcript = { segments: out.segments, model: MODELS[model].id, device: out.device, createdAt: Date.now() };
+      const transcript: Transcript = { segments: out.segments, model: model.id, language, device: out.device, createdAt: Date.now() };
       const next = (await updateMeta(meta.id, { transcript })) ?? { ...meta, transcript };
       Object.assign(meta, next);
       hooks.onChange(meta);
@@ -171,11 +166,13 @@ export function createTranscriptPanel(meta: Meta, hooks: { onSeek(t: number): vo
       b.addEventListener('click', () => download(make(), `${safeFileName(meta.title)}.${ext}`));
       return b;
     };
+    const edit = h('button', { class: 'btn ghost sm', type: 'button', onclick: editCaptions }, 'Edit captions');
     root.append(
+      h('p', { class: 'hint' }, CAPTION_LANGUAGES[captionLanguage(meta.transcript?.language)]),
       h('div', { class: 'tools' }, search, count),
-      h('div', { class: 'tactions' }, copy, exp('SRT', () => new Blob([toSRT(segs)], { type: 'application/x-subrip' }), 'srt'), exp('VTT', () => new Blob([toVTT(segs)], { type: 'text/vtt' }), 'vtt'), exp('TXT', () => new Blob([toTXT(segs)], { type: 'text/plain' }), 'txt'), redoBtn()),
+      h('div', { class: 'tactions' }, copy, exp('SRT', () => new Blob([toSRT(segs)], { type: 'application/x-subrip' }), 'srt'), exp('VTT', () => new Blob([toVTT(segs)], { type: 'text/vtt' }), 'vtt'), exp('TXT', () => new Blob([toTXT(segs)], { type: 'text/plain' }), 'txt'), edit, redoBtn()),
     );
-    listEl = h('ol', { class: 'lines', 'aria-label': 'Transcript lines' });
+    listEl = h('ol', { class: 'lines', lang: meta.transcript?.language ?? 'en', dir: 'auto', 'aria-label': 'Transcript lines' });
     root.append(listEl);
     const paint = () => {
       const hits = query ? new Map(searchSegments(segs, query).map((x) => [x.index, x.ranges])) : undefined;
@@ -206,16 +203,41 @@ export function createTranscriptPanel(meta: Meta, hooks: { onSeek(t: number): vo
     paint();
   }
 
-  function redoBtn() {
-    const b = h('button', { class: 'btn ghost sm', type: 'button', id: 'redo-btn' }, 'Redo');
-    b.addEventListener('click', async () => {
-      if (!(await confirmDialog({ title: 'Replace the transcript?', message: 'The current transcript is deleted and a new one is made.', confirm: 'Replace' }))) return;
-      const next = await updateMeta(meta.id, { transcript: undefined });
-      if (next) Object.assign(meta, next);
-      delete meta.transcript;
-      hooks.onChange(meta);
-      renderStart();
+  function editCaptions() {
+    const transcript = meta.transcript;
+    if (!transcript) return;
+    const drafts = transcript.segments.map(segment => {
+      const input = h('textarea', { class: 'input', rows: '2', dir: 'auto', lang: transcript.language ?? 'en',
+        'aria-label': `Caption at ${shortStamp(segment.start)}` });
+      input.value = segment.text;
+      return input;
     });
+    const save = h('button', { class: 'btn primary sm', type: 'button' }, 'Save captions');
+    const cancel = h('button', { class: 'btn ghost sm', type: 'button', onclick: renderReady }, 'Cancel');
+    save.onclick = async () => {
+      const empty = drafts.find(input => !input.value.trim());
+      if (empty) { empty.focus(); toast('Enter text for this caption.', 'error'); return; }
+      save.disabled = cancel.disabled = true;
+      try {
+        const segments = transcript.segments.map((segment, i) => ({ ...segment, text: drafts[i].value.trim() }));
+        const next = await updateMeta(meta.id, { transcript: { ...transcript, segments } });
+        if (!next || disposed) return;
+        Object.assign(meta, next);
+        hooks.onChange(meta);
+        renderReady();
+        toast('Captions saved.');
+      } catch { toast('Could not save the captions. Try again.', 'error'); }
+      finally { save.disabled = cancel.disabled = false; }
+    };
+    root.replaceChildren(h('div', { class: 'tactions' }, save, cancel),
+      h('div', { class: 'caption-edits' }, ...drafts.map((input, i) => h('label', { class: 'field block' },
+        h('span', { class: 'ts' }, shortStamp(transcript.segments[i].start)), input))));
+    drafts[0]?.focus();
+  }
+
+  function redoBtn() {
+    const b = h('button', { class: 'btn ghost sm', type: 'button', id: 'redo-btn' }, 'Regenerate');
+    b.addEventListener('click', renderStart);
     return b;
   }
 
