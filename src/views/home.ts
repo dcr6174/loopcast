@@ -148,7 +148,7 @@ export async function renderHome(root: HTMLElement, hooks: HomeHooks): Promise<(
   root.append(h('section', { class: 'page' }, hero, unsupported, storageNotice, ...recover, library));
 
   const onKey = (e: KeyboardEvent) => {
-    if (document.querySelector('dialog[open]')) return;
+    if (root.inert || document.querySelector('dialog[open]')) return;
     const el = e.target as HTMLElement | null;
     if (isTypingTarget(el?.tagName, !!el?.isContentEditable)) return;
     const a = resolveShortcut('home', { key: e.key, shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey, meta: e.metaKey });
