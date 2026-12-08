@@ -73,6 +73,16 @@ describe('bubbleRect', () => {
     expect(off.x + off.w).toBe(canvas.w);
     expect(off.y).toBe(0);
   });
+  it('keeps a large rounded bubble inside a narrow portrait capture', () => {
+    const portrait = { w: 240, h: 1440 };
+    for (const corner of ['tr', 'bl', 'custom'] as const) {
+      const r = bubbleRect({ ...DEFAULT_BUBBLE, size: 'L', shape: 'rounded', corner }, portrait);
+      expect(r.x).toBeGreaterThanOrEqual(0);
+      expect(r.y).toBeGreaterThanOrEqual(0);
+      expect(r.x + r.w).toBeLessThanOrEqual(portrait.w);
+      expect(r.y + r.h).toBeLessThanOrEqual(portrait.h);
+    }
+  });
 });
 
 describe('dragging', () => {

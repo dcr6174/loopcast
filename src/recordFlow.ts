@@ -14,6 +14,7 @@ export const isRecordingActive = () => active;
 
 export interface FlowResult {
   id?: string;
+  autoCaptions?: boolean;
 }
 
 function countdownOverlay(seconds: number, signal: AbortSignal): Promise<boolean> {
@@ -114,7 +115,7 @@ async function record(setup: SetupResult): Promise<FlowResult> {
     try {
       const meta = await session.stop();
       if (reason && reason !== 'user') toast(message ?? endMessages[reason] ?? 'Recording saved.', reason === 'sharing-ended' ? 'info' : 'error', 8000);
-      return { id: meta?.id };
+      return { id: meta?.id, autoCaptions: prefs.autoCaptions };
     } catch (err) {
       toast((err as Error).message || 'Saving failed.', 'error', 9000);
       return {};
@@ -159,6 +160,7 @@ async function record(setup: SetupResult): Promise<FlowResult> {
         systemAudio: prefs.systemAudio,
         quality: prefs.quality,
         fps60: prefs.fps60,
+        syncMs: prefs.syncMs,
         micStream: setup.micStream,
         camStream: setup.camStream,
         bubble: prefs.bubble,
@@ -187,7 +189,7 @@ async function record(setup: SetupResult): Promise<FlowResult> {
     document.body.classList.add('is-recording');
     window.addEventListener('beforeunload', guard);
     document.addEventListener('keydown', onKey);
-    bar = new RecordingBar({ onToggle: toggle, onStop: () => stopNow('user'), onKey });
+    bar = new RecordingBar({ onToggle: toggle, onPen: () => session?.openPen(), onStop: () => stopNow('user'), onKey });
     bar.mountInPage();
     if (prefs.floatingBar) void bar.popOut();
     return await done;

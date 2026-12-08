@@ -1,7 +1,9 @@
 // The recording engine: screen + optional camera bubble drawn on a canvas, audio mixed with Web Audio,
 // recorded in 1-second chunks that are written to IndexedDB as they arrive.
-import { chunkBackend, deleteRecording, finalizeRecording, newId, putMeta, updateMeta, type Meta } from './db';
-import { assembleChunks, ChunkWriter } from './lib/chunkstore';
+import { screenKey, deleteRecording, finalizeRecording, newId, putMeta, updateMeta, type Meta } from './db';
+import { RecordingOutput } from './recordingOutput';
+import { VideoSource } from './videoSource';
+import { RecordingInk } from './ink';
 import { bubbleRect, coverCrop, fitRect, outputSize, qualityById, type BubbleConfig, type QualityId } from './lib/layout';
 import { pickMime, type MimeChoice } from './lib/mime';
 import { defaultTitle } from './lib/format';
@@ -11,6 +13,7 @@ export interface CaptureOptions {
   systemAudio: boolean;
   quality: QualityId;
   fps60: boolean;
+  syncMs: number;
   micStream?: MediaStream;
   camStream?: MediaStream;
   bubble: BubbleConfig;
@@ -70,14 +73,15 @@ export class CaptureSession {
   notices: string[] = [];
   hasSystemAudio = false;
 
-  private output?: MediaStream;
-  private screenVideo = document.createElement('video');
-  private camVideo?: HTMLVideoElement;
-  private canvas = document.createElement('canvas');
-  private ctx = this.canvas.getContext('2d', { alpha: false })!;
+  private primary?: RecordingOutput;
+  private clean?: RecordingOutput;
+  private readonly screen = new VideoSource();
+  private camera?: VideoSource;
   private audioCtx?: AudioContext;
-  private recorder?: MediaRecorder;
-  private writer?: ChunkWriter;
+  private mixedAudio?: MediaStreamTrack;
+  private ink?: RecordingInk;
+  private frameInterval = 0;
+  private lastDraw = -Infinity;
   private ticker?: Worker;
   private fallbackTimer?: number;
   private mime?: MimeChoice;
@@ -117,53 +121,43 @@ export class CaptureSession {
     this.checkDisplay();
     vt.addEventListener('ended', () => this.autoStop('sharing-ended'), { once: true });
 
-    this.screenVideo.muted = true;
-    this.screenVideo.playsInline = true;
-    this.screenVideo.srcObject = new MediaStream([vt]);
-    void this.screenVideo.play().catch(() => undefined);
-    await new Promise<void>((resolve) => {
-      if (this.screenVideo.videoWidth) return resolve();
-      this.screenVideo.addEventListener('loadedmetadata', () => resolve(), { once: true });
-      setTimeout(resolve, 1500);
-    });
-
-    const s = vt.getSettings();
-    const src = { w: this.screenVideo.videoWidth || s.width || 1920, h: this.screenVideo.videoHeight || s.height || 1080 };
-    const out = outputSize(src, q);
-    this.canvas.width = out.w;
-    this.canvas.height = out.h;
+    const cam = this.opts.camStream?.getVideoTracks()[0];
+    if (cam) this.camera = new VideoSource();
+    const correction = Math.max(-500, Math.min(500, this.opts.syncMs || 0));
+    const videoDelay = Math.max(0, -correction);
+    const frame = () => this.drawFrame();
+    await Promise.all([this.screen.open(vt, frame, videoDelay), cam && this.camera?.open(cam, frame, videoDelay)]);
     this.checkDisplay();
-
-    if (this.opts.camStream) {
-      this.camVideo = document.createElement('video');
-      this.camVideo.muted = true;
-      this.camVideo.playsInline = true;
-      this.camVideo.srcObject = this.opts.camStream;
-      void this.camVideo.play().catch(() => undefined);
-    }
-
-    // Audio: system/tab audio and microphone are mixed into one track.
-    const sysTracks = this.display.getAudioTracks();
-    const micTracks = this.opts.micStream?.getAudioTracks() ?? [];
-    this.hasSystemAudio = sysTracks.length > 0;
-    if (this.opts.systemAudio && !this.hasSystemAudio) {
-      this.notices.push('No system audio was shared. To include it next time, enable audio in the share picker.');
-    }
-    this.drawFrame();
-    this.output = this.canvas.captureStream(fps);
-    this.hasAudio = this.hasSystemAudio || micTracks.length > 0;
-    if (this.hasAudio) {
-      this.audioCtx = new AudioContext();
-      void this.audioCtx.resume().catch(() => undefined);
+    const out = outputSize({ w: this.screen.width, h: this.screen.height }, q);
+    const sys = this.display.getAudioTracks();
+    const mic = this.opts.micStream?.getAudioTracks() ?? [];
+    this.hasSystemAudio = sys.length > 0;
+    if (this.opts.systemAudio && !sys.length) this.notices.push('No computer sound was shared. Enable audio in the share picker to include it.');
+    const sources = [...sys, ...mic].filter(t => t.readyState === 'live');
+    let audio = sources[0];
+    if (sources.length > 1 || (audio && correction > 0)) {
+      this.audioCtx = new AudioContext({ latencyHint: 'interactive' });
       const dest = this.audioCtx.createMediaStreamDestination();
-      for (const tracks of [sysTracks, micTracks]) {
-        if (tracks.length) this.audioCtx.createMediaStreamSource(new MediaStream(tracks)).connect(dest);
-      }
-      this.output.addTrack(dest.stream.getAudioTracks()[0]);
+      const delay = this.audioCtx.createDelay(0.5);
+      delay.delayTime.value = Math.max(0, correction) / 1000;
+      delay.connect(dest);
+      for (const track of sources) this.audioCtx.createMediaStreamSource(new MediaStream([track])).connect(delay);
+      let timeout: number | undefined;
+      try {
+        await Promise.race([this.audioCtx.resume(), new Promise<never>((_, reject) => {
+          timeout = window.setTimeout(() => reject(new CaptureError('Audio could not start. Return to the studio and try again.', 'other')), 5000);
+        })]);
+      } finally { clearTimeout(timeout); }
+      audio = this.mixedAudio = dest.stream.getAudioTracks()[0];
     }
-    const pixelsPerSec = out.w * out.h * fps;
-    const videoBps = Math.round(Math.min(16_000_000, Math.max(1_200_000, pixelsPerSec * 0.07)));
-    this.recorder = new MediaRecorder(this.output, { mimeType: mime.mime, videoBitsPerSecond: videoBps, audioBitsPerSecond: 128_000 });
+    this.hasAudio = !!audio;
+    this.frameInterval = 1000 / fps;
+    const options = { mimeType: mime.mime, videoBitsPerSecond: Math.round(Math.min(16_000_000, Math.max(1_200_000, out.w * out.h * fps * 0.07))), audioBitsPerSecond: 128_000 };
+    const failed = (_err: unknown, quota: boolean) => this.autoStop(quota ? 'storage-full' : 'error');
+    this.primary = new RecordingOutput(this.id, out.w, out.h, fps, audio, options, failed);
+    if (cam) this.clean = new RecordingOutput(screenKey(this.id), out.w, out.h, fps, audio, options, failed);
+    this.drawFrame(true);
+    // Also refresh on static sources and on browsers that throttle video presentation callbacks.
     this.startTicker(fps);
     this.state = 'ready';
   }
@@ -176,31 +170,50 @@ export class CaptureSession {
 
   private startTicker(fps: number): void {
     const interval = Math.round(1000 / fps);
+    const refresh = () => {
+      // Let arriving capture frames drive the encoder. Only repeat a frame when the inputs are idle.
+      if (performance.now() - this.lastDraw > this.frameInterval * 1.5) this.drawFrame();
+    };
     try {
       this.ticker = new Worker(new URL('./ticker.worker.ts', import.meta.url), { type: 'module' });
-      this.ticker.onmessage = () => this.drawFrame();
+      this.ticker.onmessage = refresh;
       this.ticker.postMessage({ start: interval });
     } catch {
-      this.fallbackTimer = window.setInterval(() => this.drawFrame(), interval);
+      this.fallbackTimer = window.setInterval(refresh, interval);
     }
   }
 
-  /** Draws one composited frame: screen, then the camera bubble. */
-  private drawFrame(): void {
-    if (this.state === 'paused' || this.state === 'stopped') return;
-    const { ctx, canvas } = this;
+  openPen(): void {
+    if (!this.primary || this.state === 'stopped') return;
+    const { canvas } = this.primary;
+    this.ink ??= new RecordingInk(canvas.width, canvas.height, () => this.drawFrame(true));
+    this.ink.open(canvas);
+  }
+
+  private outputs(): RecordingOutput[] {
+    return [this.primary, this.clean].filter((o): o is RecordingOutput => !!o);
+  }
+
+  private drawFrame(force = false): void {
+    if (!this.primary || this.state === 'stopped' || (this.state === 'paused' && !force)) return;
+    const now = performance.now();
+    if (!force && now - this.lastDraw < this.frameInterval - 2) return;
+    this.lastDraw = now;
+    const { ctx, canvas } = this.primary;
     const cw = { w: canvas.width, h: canvas.height };
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, cw.w, cw.h);
-    const sv = this.screenVideo;
-    if (sv.readyState >= 2 && sv.videoWidth) {
-      const r = fitRect({ w: sv.videoWidth, h: sv.videoHeight }, cw);
-      ctx.drawImage(sv, r.x, r.y, r.w, r.h);
+    const base = this.clean ?? this.primary;
+    const sv = this.screen.image;
+    base.ctx.fillStyle = '#000';
+    base.ctx.fillRect(0, 0, cw.w, cw.h);
+    if (sv && this.screen.width) {
+      const r = fitRect({ w: this.screen.width, h: this.screen.height }, cw);
+      base.ctx.drawImage(sv, r.x, r.y, r.w, r.h);
     }
-    const cam = this.camVideo;
-    if (cam && cam.readyState >= 2 && cam.videoWidth) {
+    const cam = this.camera?.image;
+    if (this.clean) ctx.drawImage(this.clean.canvas, 0, 0);
+    if (cam && this.camera?.width) {
       const b = bubbleRect(this.opts.bubble, cw);
-      const crop = coverCrop({ w: cam.videoWidth, h: cam.videoHeight }, { w: b.w, h: b.h });
+      const crop = coverCrop({ w: this.camera.width, h: this.camera.height }, { w: b.w, h: b.h });
       ctx.save();
       ctx.beginPath();
       const radius = this.opts.bubble.shape === 'circle' ? b.h / 2 : b.h * 0.18;
@@ -222,6 +235,13 @@ export class CaptureSession {
       ctx.stroke();
       ctx.restore();
     }
+    if (this.ink?.visible) {
+      ctx.drawImage(this.ink.layer, 0, 0);
+      this.clean?.ctx.drawImage(this.ink.layer, 0, 0);
+    }
+    const stamp = this.screen.presentationTime;
+    this.primary.frameReady(stamp);
+    this.clean?.frameReady(stamp);
     if (this.state === 'recording') {
       const now = performance.now();
       if (now - this.lastTickUi > 200) {
@@ -241,7 +261,7 @@ export class CaptureSession {
   /** Called after the countdown. Creates the library entry and starts the recorder. */
   async start(): Promise<void> {
     this.checkDisplay();
-    if (this.state !== 'ready' || !this.recorder || !this.mime) throw new CaptureError('Recording setup did not finish. Please try again.', 'other');
+    if (this.state !== 'ready' || !this.primary || !this.mime) throw new CaptureError('Recording setup did not finish. Please try again.', 'other');
     const now = Date.now();
     this.startedAt = now;
     const meta: Meta = {
@@ -254,9 +274,9 @@ export class CaptureSession {
       duration: 0,
       size: 0,
       hasAudio: this.hasAudio,
-      hasCamera: !!this.camVideo,
-      width: this.canvas.width,
-      height: this.canvas.height,
+      hasCamera: !!this.camera,
+      width: this.primary.canvas.width,
+      height: this.primary.canvas.height,
       chunks: 0,
     };
     try {
@@ -265,18 +285,14 @@ export class CaptureSession {
       throw new CaptureError('Loopcast could not save to this browser. Free up some disk space or leave private browsing, then try again.', 'storage');
     }
     this.checkDisplay();
-    this.writer = new ChunkWriter(chunkBackend, this.id, 0, (_err, quota) => {
-      void this.autoStop(quota ? 'storage-full' : 'error', quota ? 'Your device is out of storage space.' : 'Saving the recording failed.');
-    });
-    this.recorder.ondataavailable = (e) => {
-      this.writer?.append(e.data);
-      const w = this.writer;
-      if (w && !w.error) {
-        void updateMeta(this.id, { duration: Math.round(this.elapsed * 10) / 10, size: w.bytes, chunks: w.count }).catch(() => undefined);
+    const primary = this.primary;
+    primary.recorder.addEventListener('dataavailable', () => {
+      if (!primary.writer.error && this.state !== 'stopped') {
+        void updateMeta(this.id, { duration: Math.round(this.elapsed * 10) / 10, size: primary.writer.bytes, chunks: primary.writer.count }).catch(() => undefined);
       }
-    };
-    this.recorder.onerror = () => void this.autoStop('error', 'The recorder stopped unexpectedly.');
-    this.recorder.start(1000);
+    });
+    for (const output of this.outputs()) output.recorder.start(1000);
+    this.drawFrame(true);
     this.segmentStart = performance.now();
     this.state = 'recording';
   }
@@ -284,13 +300,14 @@ export class CaptureSession {
   pause(): void {
     if (this.state !== 'recording') return;
     this.accumulated = this.elapsed;
-    this.recorder?.pause();
+    for (const o of this.outputs()) o.recorder.pause();
     this.state = 'paused';
   }
 
   resume(): void {
     if (this.state !== 'paused') return;
-    this.recorder?.resume();
+    for (const o of this.outputs()) o.recorder.resume();
+    this.drawFrame(true);
     this.segmentStart = performance.now();
     this.state = 'recording';
   }
@@ -318,24 +335,15 @@ export class CaptureSession {
     this.accumulated = duration;
     this.state = 'stopped';
     try {
-      if (this.recorder && this.recorder.state !== 'inactive') {
-        const stopped = new Promise<void>((r) => this.recorder!.addEventListener('stop', () => r(), { once: true }));
-        this.recorder.stop();
-        await stopped;
-      }
-      if (!wasRecording || !this.writer) return undefined;
-      await this.writer.flush();
-      const rows = await chunkBackend.getChunks(this.id);
-      const asm = assembleChunks(rows);
-      if (asm.used === 0) {
-        throw new CaptureError('Nothing was recorded. Try again, and keep the recording running for at least a second.', 'other');
-      }
-      const blob = new Blob(asm.blobs, { type: this.mime!.mime });
+      await Promise.all(this.outputs().map(o => o.stop()));
+      if (!wasRecording || !this.primary) return undefined;
+      const [blob, screen] = await Promise.all([this.primary.assemble(), this.clean?.assemble()]);
+      if (!blob) throw new CaptureError('Nothing was recorded. Try recording for at least a second.', 'other');
       const meta = await finalizeRecording(this.id, blob, {
         duration: Math.round(duration * 10) / 10,
         thumb: this.thumb,
-        chunks: asm.used,
-      });
+        chunks: this.primary.writer.count,
+      }, screen);
       return meta;
     } finally {
       this.dispose();
@@ -345,6 +353,7 @@ export class CaptureSession {
   /** Stops everything and removes the unfinished recording. */
   async cancel(): Promise<void> {
     this.state = 'stopped';
+    await Promise.allSettled(this.outputs().map(o => o.stop()));
     this.dispose();
     if (this.startedAt) {
       await deleteRecording(this.id).catch(() => undefined);
@@ -361,9 +370,12 @@ export class CaptureSession {
     this.ticker?.terminate();
     this.ticker = undefined;
     if (this.fallbackTimer) clearInterval(this.fallbackTimer);
-    for (const s of [this.display, this.opts.micStream, this.opts.camStream, this.output]) s?.getTracks().forEach((t) => t.stop());
-    this.screenVideo.srcObject = null;
-    if (this.camVideo) this.camVideo.srcObject = null;
+    this.ink?.close();
+    this.screen.close();
+    this.camera?.close();
+    for (const o of this.outputs()) o.close();
+    for (const s of [this.display, this.opts.micStream, this.opts.camStream]) s?.getTracks().forEach((t) => t.stop());
+    this.mixedAudio?.stop();
     this.disposeAudio();
   }
 }

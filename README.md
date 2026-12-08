@@ -11,18 +11,26 @@ Loopcast records your screen in a desktop browser. Add your voice and a camera b
 1. Open Loopcast in desktop Chrome or Edge. Select **New recording** or press **R**.
 2. Switch on the microphone or camera if you want them. Each starts off for every recording. Choose a device, check the microphone level, or drag the camera bubble into position.
 3. Select **Choose screen**, pick a tab, window or screen, and confirm in the browser. To capture tab or system sound, enable **Computer sound** in setup and share audio in the browser picker when offered.
-4. After the optional countdown, press **P** to pause or resume. Select **Stop** or press **S** to save and open the clip. Ending sharing from the browser also saves an active recording.
-5. Edit the title in the player. Open **Trim** to save a shorter copy, or **Download** to export the original. Finished clips appear in the recording library.
+4. After the optional countdown, press **P** to pause or resume. Select **Pen** to write or draw on the live preview in Loopcast. Pick a color and width, undo a stroke, or clear the drawing. Choose **Done drawing** to return to the controls. For a presentation, share the presentation tab or window and draw in the Loopcast tab.
+5. Select **Stop** or press **S** to save and open the clip. Ending sharing from the browser also saves an active recording. Edit the title, use **Trim** to save a shorter copy, or open **Download** and choose the version you want.
 
 ## Capture and export
 
 | Feature | Options |
 | --- | --- |
 | Capture quality | Smooth up to 720p, Sharp up to 1080p, or Source size. Optional 60 fps. |
-| Camera | Drag the bubble, select a corner, adjust its size or shape, and mirror the image. The bubble becomes part of the video. |
-| Playback and trimming | Change playback speed, set the start and end, and save a separate clip. Conversion and trimming can take about as long as the selected footage. |
-| Video and audio | Download the original MP4 or WebM. Other video and audio encodings depend on the browser. Clips with sound can also export a WAV. |
-| English transcripts | Choose **Transcribe** to download a speech model from Hugging Face. Recognition runs on-device using WebGPU or WebAssembly. Search the transcript, click a line to seek, display captions, or export SRT, VTT or TXT. |
+| Camera and pen | Drag the bubble, choose a corner, adjust its size or shape, and mirror it. New camera recordings save two versions. Both include audio and pen marks. Earlier camera recordings contain only the version with the bubble. |
+| Audio and video timing | For a consistent device delay, record a clap and open **More options → Audio and video timing**. Delay audio if you hear the clap first, or delay video if you see it first. Choose an offset up to 500 ms. |
+| Playback and trimming | Change playback speed, select a range, and save a separate clip. A trimmed copy retains available camera versions and subtitles at the new timestamps. |
+| Downloads | Choose **With camera bubble** or **Without camera bubble**. The file is MP4 or WebM, depending on the recording browser. Clips with sound can also export a WAV. Conversion, subtitled exports and trimming re-encode in real time. |
+
+## Subtitles and transcripts
+
+Enable **English subtitles** in capture setup to generate captions when you save. For an existing clip with audio, open **CC** or **Transcript** and choose **Generate English subtitles**. The first use downloads a speech model from Hugging Face. Recognition runs on your device using WebGPU or WebAssembly.
+
+In the player, **CC** toggles subtitles. Search the transcript and select a timestamped line to jump to that moment. Open **Download → Subtitled video** to make the words visible in the video itself, with or without the camera where available. Choose **SRT** or **VTT** for a separate subtitle track, or **TXT** for the transcript.
+
+Open [Recording settings](https://dcr6174.github.io/loopcast/#/settings/recording) to set defaults for quality, timing, frame rate, computer sound, countdown, floating controls and automatic subtitles. The **Storage** section shows library usage, including the second video saved for camera recordings.
 
 ## Storage and permissions
 

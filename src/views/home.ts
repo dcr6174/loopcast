@@ -147,7 +147,7 @@ export async function renderHome(root: HTMLElement, hooks: HomeHooks): Promise<(
     h('div', { class: 'section-head' },
       h('h2', { id: 'library-title' }, 'Recording library'),
       !storageError ? h('span', { class: 'count', 'aria-label': `${ready.length} recordings` }, String(ready.length)) : null,
-      ready.length ? h('span', { class: 'library-size' }, formatSize(ready.reduce((sum, m) => sum + m.size, 0)), ' on this device') : null,
+      ready.length ? h('span', { class: 'library-size' }, formatSize(ready.reduce((sum, m) => sum + m.size + (m.screenBytes ?? 0), 0)), ' on this device') : null,
     ),
     ready.length ? grid : h('div', { class: 'library-empty', id: 'empty' },
       h('div', { class: 'empty-reel', 'aria-hidden': 'true' }, icon('film', 24)),
