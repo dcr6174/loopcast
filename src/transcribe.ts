@@ -1,6 +1,6 @@
 // Decode locally, then send audio to the worker for the selected recognizer.
 import { decodeToMono16k } from './audio16k';
-import type { CaptionQuality, CaptionLanguage, WorkerResponse } from './models';
+import { koyalModel, type CaptionQuality, type CaptionLanguage, type WorkerResponse } from './models';
 import type { Segment } from './lib/subtitles';
 
 export interface TranscribeCallbacks {
@@ -29,8 +29,8 @@ export function startTranscription(blob: Blob, quality: CaptionQuality, language
           reject(new Error('There is no sound in this recording, so there is nothing to transcribe.'));
           return;
         }
-        worker = language === 'te'
-          ? new Worker(new URL('./telugu.worker.ts', import.meta.url), { type: 'module' })
+        worker = koyalModel(language)
+          ? new Worker(new URL('./koyal.worker.ts', import.meta.url), { type: 'module' })
           : new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
         let device = 'wasm';
         worker.onmessage = (e: MessageEvent<WorkerResponse>) => {

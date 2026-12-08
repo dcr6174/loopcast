@@ -3,17 +3,15 @@ import { env, InferenceSession, Tensor } from 'onnxruntime-web/wasm';
 import { planChunks, SAMPLE_RATE } from './lib/whisperChunks';
 import type { Segment } from './lib/subtitles';
 import { wordCues } from './lib/timedWords';
-import type { WorkerRequest, WorkerResponse } from './models';
+import { koyalModel, type CaptionLanguage, type WorkerRequest, type WorkerResponse } from './models';
 
 declare const self: DedicatedWorkerGlobalScope;
 env.wasm.numThreads = 1;
 env.wasm.wasmPaths = { wasm: new URL('../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm', import.meta.url).href };
-const base = 'https://huggingface.co/adalat-ai/koyal-te-120m-1.0-onnx/resolve/0b92030b0a224cbdbfc55991cbe2be50eb1a7e67/';
 const frontend = 'https://huggingface.co/spaces/adalat-ai/Koyal-browser-demo/resolve/97f97533caf93612622a5e2e4ad715f24c3e69e6/nemo80.onnx';
 const post = (message: WorkerResponse) => self.postMessage(message);
 
-// Combined size of the four pinned files, including vocabulary and acoustic front end.
-const downloadBytes = 200_961_881;
+let downloadBytes = 0;
 let received = 0;
 let reportedAt = 0;
 
@@ -26,7 +24,7 @@ async function modelFile(url: string): Promise<Blob> {
     return blob;
   }
   const response = await fetch(url);
-  if (!response.ok || !response.body) throw new Error(`Could not download the Telugu model (HTTP ${response.status}). Check your connection and try again.`);
+  if (!response.ok || !response.body) throw new Error(`Could not download the speech model (HTTP ${response.status}). Check your connection and try again.`);
   const stream = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(bytes, controller) {
       received += bytes.length;
@@ -99,8 +97,12 @@ async function decode(
   return words.filter(word => word.text);
 }
 
-async function recognize(audio: Float32Array) {
-  post({ type: 'status', message: 'Loading Koyal Telugu on this device (about 201 MB on first use)…' });
+async function recognize(audio: Float32Array, language: CaptionLanguage) {
+  const model = koyalModel(language);
+  if (!model) throw new Error('Choose a supported Koyal language.');
+  const base = `https://huggingface.co/${model.id}/resolve/${model.revision}/`;
+  downloadBytes = model.bytes;
+  post({ type: 'status', message: `Loading Koyal ${model.name} on this device (about 201 MB on first use)…` });
   const vocabText = await (await modelFile(base + 'vocab.txt')).text();
   const vocabulary: string[] = [];
   for (const line of vocabText.trim().split(/\r?\n/)) {
@@ -131,5 +133,5 @@ async function recognize(audio: Float32Array) {
 }
 
 self.onmessage = (event: MessageEvent<WorkerRequest>) => {
-  void recognize(event.data.audio).catch(err => post({ type: 'error', message: err instanceof Error ? err.message : String(err) }));
+  void recognize(event.data.audio, event.data.language).catch(err => post({ type: 'error', message: err instanceof Error ? err.message : String(err) }));
 };
