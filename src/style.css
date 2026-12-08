@@ -92,7 +92,7 @@ kbd { font: 600 0.8em var(--mono); padding: 2px 7px; border-radius: 6px; border:
 body.is-recording .aurora i { animation: none; will-change: auto; }
 
 /* Header */
-.top { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 12px; padding: 12px clamp(16px, 4vw, 40px); background: linear-gradient(var(--bg), transparent); }
+.top { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 12px; padding: 12px max(clamp(16px, 4vw, 40px), calc(50% - 560px)); background: linear-gradient(var(--bg) 60%, transparent); }
 .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; min-height: 44px; }
 .logo { width: 30px; height: 30px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--border-strong); position: relative; box-shadow: var(--shadow); }
 .logo::before { content: ""; position: absolute; inset: 7px; border-radius: 50%; border: 2px solid var(--text); }
@@ -106,6 +106,7 @@ body.is-recording .aurora i { animation: none; will-change: auto; }
 .icon-btn:hover { background: var(--surface-2); color: var(--text); }
 .icon-btn:active { transform: scale(0.94); }
 
+main:focus { outline: none; }
 main { position: relative; z-index: 1; flex: 1; width: 100%; max-width: 1200px; margin: 0 auto; padding: 8px clamp(16px, 4vw, 40px) 40px; outline: none; }
 .page { animation: page-in 0.4s var(--ease) both; }
 @keyframes page-in { from { opacity: 0; transform: translateY(10px); } }
