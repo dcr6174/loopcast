@@ -1,6 +1,6 @@
-// Runs Whisper in a Web Worker. The only network traffic is the one-time model download.
+// Decode locally, then send audio to the worker for the selected recognizer.
 import { decodeToMono16k } from './audio16k';
-import type { ModelKey, WorkerResponse } from './models';
+import type { CaptionQuality, CaptionLanguage, WorkerResponse } from './models';
 import type { Segment } from './lib/subtitles';
 
 export interface TranscribeCallbacks {
@@ -14,7 +14,7 @@ export interface TranscribeJob {
   cancel(): void;
 }
 
-export function startTranscription(blob: Blob, model: ModelKey, cb: TranscribeCallbacks): TranscribeJob {
+export function startTranscription(blob: Blob, quality: CaptionQuality, language: CaptionLanguage, cb: TranscribeCallbacks): TranscribeJob {
   let worker: Worker | undefined;
   let cancelled = false;
   let rejectJob: (e: Error) => void = () => undefined;
@@ -29,7 +29,9 @@ export function startTranscription(blob: Blob, model: ModelKey, cb: TranscribeCa
           reject(new Error('There is no sound in this recording, so there is nothing to transcribe.'));
           return;
         }
-        worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+        worker = language === 'te'
+          ? new Worker(new URL('./telugu.worker.ts', import.meta.url), { type: 'module' })
+          : new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
         let device = 'wasm';
         worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
           const m = e.data;
@@ -52,7 +54,7 @@ export function startTranscription(blob: Blob, model: ModelKey, cb: TranscribeCa
           reject(new Error(`The transcription worker stopped: ${e.message || 'unknown error'}.`));
         };
         const copy = new Float32Array(audio);
-        worker.postMessage({ type: 'transcribe', model, audio: copy }, [copy.buffer]);
+        worker.postMessage({ type: 'transcribe', quality, language, audio: copy }, [copy.buffer]);
       } catch (err) {
         reject(err as Error);
       }

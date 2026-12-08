@@ -1,12 +1,30 @@
-export type ModelKey = 'tiny' | 'base';
+export const CAPTION_LANGUAGES = {
+  en: 'English', 'en-IN': 'English (India)', 'en-US': 'English (US)', 'en-GB': 'English (UK)',
+  te: 'Telugu · తెలుగు', hi: 'Hindi · हिन्दी', ta: 'Tamil · தமிழ்', kn: 'Kannada · ಕನ್ನಡ',
+  ml: 'Malayalam · മലയാളം', mr: 'Marathi · मराठी', bn: 'Bengali · বাংলা', gu: 'Gujarati · ગુજરાતી',
+  ur: 'Urdu · اردو', es: 'Spanish · Español', fr: 'French · Français', de: 'German · Deutsch',
+  pt: 'Portuguese · Português', ar: 'Arabic · العربية', zh: 'Chinese · 中文', ja: 'Japanese · 日本語',
+  ko: 'Korean · 한국어', it: 'Italian · Italiano',
+} as const;
 
-export const MODELS: Record<ModelKey, { id: string; label: string; size: string; note: string }> = {
-  tiny: { id: 'onnx-community/whisper-tiny.en', label: 'Tiny', size: '≈ 40 MB (120 MB with WebGPU)', note: 'fast' },
-  base: { id: 'onnx-community/whisper-base.en', label: 'Base', size: '≈ 80 MB (210 MB with WebGPU)', note: 'more accurate' },
-};
+export type CaptionLanguage = keyof typeof CAPTION_LANGUAGES;
+export type CaptionQuality = 'small' | 'base';
 
-export type WorkerRequest =
-  | { type: 'transcribe'; model: ModelKey; audio: Float32Array };
+export function captionLanguage(value: unknown): CaptionLanguage {
+  return typeof value === 'string' && Object.hasOwn(CAPTION_LANGUAGES, value) ? value as CaptionLanguage : 'en';
+}
+
+export function speechModel(language: CaptionLanguage, quality: CaptionQuality) {
+  const english = language.split('-')[0] === 'en';
+  if (language === 'te') return { id: 'adalat-ai/koyal-te-120m-1.0-onnx', generation: {} };
+  return {
+    id: `onnx-community/whisper-${quality}${english ? '.en' : ''}`,
+    // English-only weights have no language or task tokens. Multilingual weights require both.
+    generation: english ? {} : { language, task: 'transcribe' as const },
+  };
+}
+
+export type WorkerRequest = { type: 'transcribe'; quality: CaptionQuality; language: CaptionLanguage; audio: Float32Array };
 
 export type WorkerResponse =
   | { type: 'status'; message: string }

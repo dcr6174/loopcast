@@ -1,7 +1,14 @@
+@font-face {
+  font-family: 'Loopcast Telugu';
+  src: url('@fontsource/noto-sans-telugu/files/noto-sans-telugu-telugu-400-normal.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0C00-0C7F, U+200C-200D;
+}
 /* Loopcast: dark-first cinematic UI with a light variant. Animations use transform and opacity only. */
 :root {
   color-scheme: dark light;
-  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font: "Loopcast Telugu", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --bg: #141416;
   --surface: #1b1b1e;
@@ -493,3 +500,12 @@ mark { background: color-mix(in srgb, #ffd54a 55%, transparent); color: inherit;
   .ink-tools .btn, .bar-btn { padding: 0 10px; }
   .rec-bar { gap: 4px; max-width: calc(100vw - 12px); }
 }
+
+.caption-edits { display: grid; gap: .75rem; max-height: 60vh; overflow-y: auto; padding: .35rem; }
+.caption-edits textarea { width: 100%; resize: vertical; font: inherit; }
+.tpanel .field.block, .capture-format > .field.block { width: 100%; text-align: start; }
+
+.video::cue { font-family: "Loopcast Telugu", sans-serif; }
+
+.subtitle-controls { display: grid; gap: .7rem; width: 100%; margin: .6rem 0; }
+.subtitle-controls [hidden], .field small[hidden] { display: none; }

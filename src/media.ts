@@ -97,7 +97,7 @@ export async function reencodeRange(blob: Blob, o: EncodeOptions): Promise<Blob>
   const { video, url } = makeVideo(blob);
   let ctx: AudioContext | undefined;
   let recorder: MediaRecorder | undefined;
-  let subtitles: ReturnType<typeof captionVideo> | undefined;
+  let subtitles: Awaited<ReturnType<typeof captionVideo>> | undefined;
   const tracks: MediaStreamTrack[] = [];
   try {
     await fixDuration(video, o.sourceMime);
@@ -106,7 +106,7 @@ export async function reencodeRange(blob: Blob, o: EncodeOptions): Promise<Blob>
     await seekTo(video, o.start);
     if (o.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
     if (o.video && o.captions?.length) {
-      subtitles = captionVideo(video, o.captions);
+      subtitles = await captionVideo(video, o.captions);
       tracks.push(subtitles.track);
     } else if (o.video) {
       const stream = (video as HTMLVideoElement & { captureStream(): MediaStream }).captureStream();
