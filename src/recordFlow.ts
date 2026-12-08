@@ -115,8 +115,11 @@ async function record(setup: SetupResult): Promise<FlowResult> {
   const finishRecording = async (reason?: EndReason, message?: string): Promise<FlowResult> => {
     if (!session) return {};
     try {
+      bar?.saving();
       const meta = await session.stop();
-      if (reason && reason !== 'user') toast(message ?? endMessages[reason] ?? 'Recording saved.', reason === 'sharing-ended' ? 'info' : 'error', 8000);
+      const stopped = reason && reason !== 'user' ? message ?? endMessages[reason] : undefined;
+      const notice = [stopped, session.timingNotice].filter(Boolean).join(' ');
+      if (notice) toast(notice, reason === 'storage-full' || reason === 'error' ? 'error' : 'info', 8000);
       return { id: meta?.id, autoCaptions: prefs.autoCaptions };
     } catch (err) {
       toast((err as Error).message || 'Saving failed.', 'error', 9000);
@@ -124,7 +127,7 @@ async function record(setup: SetupResult): Promise<FlowResult> {
     }
   };
   const toggle = () => {
-    if (!session) return;
+    if (!session || stopping) return;
     if (session.state === 'recording') session.pause();
     else if (session.state === 'paused') session.resume();
     bar?.update(session.elapsed, session.state === 'paused');

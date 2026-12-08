@@ -129,6 +129,12 @@ export class RecordingBar {
     }
   }
 
+  saving(): void {
+    this.root.setAttribute('aria-busy', 'true');
+    this.timeEl.textContent = 'Saving…';
+    for (const button of this.root.querySelectorAll('button')) button.disabled = true;
+  }
+
   destroy(): void {
     this.destroyed = true;
     if (this.pipWin) {

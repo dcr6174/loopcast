@@ -33,6 +33,7 @@ export async function renderPlayer(root: HTMLElement, id: string, goHome: () => 
   let disposed = false;
   let trim: Range = { start: 0, end: meta.duration };
   let trimMode = false;
+  let repairAbort: AbortController | undefined;
   let encodeAbort: AbortController | undefined;
 
   const dur = () => (Number.isFinite(video.duration) && video.duration > 0 ? video.duration : meta.duration);
@@ -329,7 +330,7 @@ export async function renderPlayer(root: HTMLElement, id: string, goHome: () => 
     h('p', { class: 'lead' }, 'Drag the handles on the timeline, or move the playhead and use the buttons.'),
     h('dl', { class: 'trimvals' }, h('div', null, h('dt', null, 'Start'), h('dd', null, startOut)), h('div', null, h('dt', null, 'End'), h('dd', null, endOut)), h('div', null, h('dt', null, 'Length'), h('dd', null, lenOut))),
     h('div', { class: 'trimbtns' }, setIn, setOut, previewBtn, resetBtn),
-    h('p', { class: 'note' }, 'Your original is never changed. Saving makes a new copy by playing the selected part and re-encoding it, so it takes about as long as the clip and the quality is slightly lower than the original.'),
+    h('p', { class: 'note' }, 'Saving creates a new recording from the selected range. Your original stays in the library.'),
     progress,
     trimMsg,
     h('div', { class: 'trimbtns' }, saveBtn, cancelBtn),
@@ -380,6 +381,7 @@ export async function renderPlayer(root: HTMLElement, id: string, goHome: () => 
         mime,
         video: true,
         hasAudio: meta.hasAudio,
+        timingRepaired: meta.timingRepaired,
         sourceMime: meta.mime,
         signal,
         onProgress: (f) => {
@@ -393,7 +395,7 @@ export async function renderPlayer(root: HTMLElement, id: string, goHome: () => 
       const newId = crypto.randomUUID();
       const now = Date.now();
       const thumb = await makeThumb(out, mime);
-      const copy: Meta = { ...meta, id: newId, title: `${meta.title} (trimmed)`, createdAt: now, updatedAt: now, mime, duration: Math.round(rangeLength(range) * 10) / 10, size: out.size, thumb, transcript: meta.transcript ? { ...meta.transcript, segments: trimCues(meta.transcript.segments, range.start, range.end) } : undefined, status: 'ready', chunks: 0 };
+      const copy: Meta = { ...meta, id: newId, title: `${meta.title} (trimmed)`, createdAt: now, updatedAt: now, mime: out.type, duration: Math.round(rangeLength(range) * 10) / 10, size: out.size, thumb, transcript: meta.transcript ? { ...meta.transcript, segments: trimCues(meta.transcript.segments, range.start, range.end) } : undefined, status: 'ready', chunks: 0 };
       await saveNewRecording(copy, out, cleanOut);
       trimMsg.replaceChildren('Saved a trimmed copy to your library. ', h('a', { href: `#/r/${newId}`, id: 'open-copy' }, 'Open the copy'));
       toast('Trimmed copy saved.');
@@ -427,7 +429,46 @@ export async function renderPlayer(root: HTMLElement, id: string, goHome: () => 
   const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Tools' }, tabT, tabR);
   const kbd = h('button', { class: 'btn ghost sm', type: 'button', onclick: () => showShortcuts('player') }, icon('keyboard', 16), 'Keyboard shortcuts');
 
-  root.append(h('section', { class: 'page player' }, head, h('div', { class: 'player-grid' }, h('div', { class: 'stage-col' }, wrap, controls, h('div', { class: 'under' }, kbd)), h('aside', { class: 'side', 'aria-label': 'Tools' }, tabs, panelT, panelR))));
+  const under = h('div', { class: 'under' }, kbd);
+  if (meta.hasAudio && !meta.timingRepaired) {
+    const repair = h('button', { class: 'btn ghost sm', type: 'button', title: 'Save a copy with the audio aligned to its recorded timestamps' }, 'Repair audio sync');
+    under.prepend(repair);
+    repair.addEventListener('click', async () => {
+      if (repairAbort) return;
+      repairAbort = new AbortController();
+      const { signal } = repairAbort;
+      repair.disabled = true;
+      repair.textContent = 'Repairing…';
+      video.pause();
+      try {
+        const { repairRecordingAudio, retimeCues } = await import('../timedMedia');
+        const clean = meta.screenBytes ? await getBlob(screenKey(id)) : undefined;
+        if (meta.screenBytes && !clean) throw new Error('The camera-free version is missing.');
+        const fixed = await repairRecordingAudio(blob, clean, signal, f => { repair.textContent = `Repairing ${Math.round(f * 100)}%`; });
+        signal.throwIfAborted();
+        const latest = await getMeta(id);
+        if (!latest) throw new Error('The original recording is missing.');
+        const now = Date.now();
+        const copy: Meta = { ...latest, id: crypto.randomUUID(), title: `${latest.title} (sync repaired)`,
+          createdAt: now, updatedAt: now, mime: fixed.blob.type, duration: fixed.duration, timingRepaired: true, chunks: 0,
+          transcript: latest.transcript && { ...latest.transcript, segments: retimeCues(latest.transcript.segments, fixed.changes, fixed.duration) } };
+        signal.throwIfAborted();
+        await saveNewRecording(copy, fixed.blob, fixed.screen);
+        if (!disposed) {
+          location.hash = `#/r/${copy.id}`;
+          toast('Opened the repaired copy. Your original is in the library.');
+        }
+      } catch (error) {
+        if (!signal.aborted) toast(`Could not repair this recording. ${(error as Error).message}`, 'error', 9000);
+      } finally {
+        repairAbort = undefined;
+        repair.textContent = 'Repair audio sync';
+        repair.disabled = false;
+      }
+    });
+  }
+
+  root.append(h('section', { class: 'page player' }, head, h('div', { class: 'player-grid' }, h('div', { class: 'stage-col' }, wrap, controls, under), h('aside', { class: 'side', 'aria-label': 'Tools' }, tabs, panelT, panelR))));
 
   // ---- Keyboard -------------------------------------------------------------------------
   const onKey = (e: KeyboardEvent) => {
@@ -480,6 +521,7 @@ export async function renderPlayer(root: HTMLElement, id: string, goHome: () => 
 
   return () => {
     disposed = true;
+    repairAbort?.abort();
     encodeAbort?.abort();
     tpanel.destroy();
     document.removeEventListener('keydown', onKey);
