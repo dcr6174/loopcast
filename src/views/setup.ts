@@ -1,6 +1,7 @@
 // The record setup sheet.
 import { announce, h, openModal } from '../dom';
-import { describeMediaError, getCamera, getMic, listDevices, stopStream, type DeviceOption } from '../devices';
+import { requestDisplay } from '../capture';
+import { DevicePreview, describeMediaError, getCamera, getMic, listDevices, stopStream, type DeviceOption } from '../devices';
 import { icon } from '../icons';
 import { bubbleRect, dragToPos, QUALITIES, type BubbleConfig, type BubbleShape, type BubbleSize, type Corner, type QualityId } from '../lib/layout';
 import { savePrefs, type Prefs } from '../prefs';
@@ -8,6 +9,7 @@ import { pipSupported } from '../recordingBar';
 
 export interface SetupResult {
   prefs: Prefs;
+  display: MediaStream;
   micStream?: MediaStream;
   camStream?: MediaStream;
 }
@@ -46,11 +48,19 @@ function select(id: string, label: string, options: DeviceOption[], value: strin
 export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
   return new Promise((resolve) => {
     const prefs: Prefs = { ...initial, bubble: { ...initial.bubble, pos: { ...initial.bubble.pos } } };
-    let micStream: MediaStream | undefined;
-    let camStream: MediaStream | undefined;
+    const mic = new DevicePreview();
+    const cam = new DevicePreview();
+    // Each session starts with optional devices off. Remember which hardware was selected.
+    prefs.mic = false;
+    prefs.camera = false;
     let meterCtx: AudioContext | undefined;
     let meterRaf = 0;
-    let started = false;
+    let sharing = false;
+    let finished = false;
+    const updateStart = () => {
+      start.disabled = sharing || mic.pending || cam.pending;
+      start.textContent = sharing ? 'Choosing screen…' : start.disabled ? 'Waiting for device…' : 'Choose screen';
+    };
 
     const notice = h('p', { class: 'notice', role: 'alert', hidden: true });
     const showNotice = (msg: string) => {
@@ -105,34 +115,7 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
       meterRaf = requestAnimationFrame(draw);
     };
 
-    const setupMic = async (on: boolean) => {
-      stopMeter();
-      stopStream(micStream);
-      micStream = undefined;
-      micDetail.hidden = !on;
-      prefs.mic = on;
-      if (!on) return;
-      try {
-        micStream = await getMic(prefs.micId || undefined);
-        const devs = await listDevices('audioinput');
-        const current = micStream.getAudioTracks()[0]?.getSettings().deviceId ?? '';
-        micSelectHolder.replaceChildren(
-          select('mic-device', 'Microphone device', devs, prefs.micId || current, async (id) => {
-            prefs.micId = id;
-            await setupMic(true);
-          }),
-        );
-        startMeter(micStream);
-        showNotice('');
-        announce('Microphone on');
-      } catch (err) {
-        prefs.mic = false;
-        micRow.input.checked = false;
-        micDetail.hidden = true;
-        showNotice(describeMediaError(err, 'microphone'));
-      }
-    };
-    const micRow = switchRow({ id: 'opt-mic', iconName: 'mic', title: 'Microphone', desc: 'Record your voice', checked: false, onChange: (v) => void setupMic(v) });
+    const micRow = switchRow({ id: 'opt-mic', iconName: 'mic', title: 'Microphone', desc: 'Record your voice', checked: false, onChange: (v) => void setDevice('microphone', v) });
 
     // ---- Camera ----------------------------------------------------------------------
     const camDetail = h('div', { class: 'row-detail', hidden: true });
@@ -154,7 +137,8 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
       bubbleVideo.style.borderRadius = prefs.bubble.shape === 'circle' ? '50%' : `${Math.round(r.h * 0.18)}px`;
       bubbleVideo.style.setProperty('--mirror', prefs.bubble.mirror ? '-1' : '1');
     };
-    new ResizeObserver(layoutBubble).observe(stage);
+    const observer = new ResizeObserver(layoutBubble);
+    observer.observe(stage);
 
     const setBubble = (patch: Partial<BubbleConfig>) => {
       prefs.bubble = { ...prefs.bubble, ...patch };
@@ -214,36 +198,55 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
     );
     camDetail.append(camSelectHolder, stage, h('p', { class: 'hint' }, 'Drag the bubble anywhere. It is baked into the recording.'), bubbleControls);
 
-    const setupCam = async (on: boolean) => {
-      stopStream(camStream);
-      camStream = undefined;
-      bubbleVideo.srcObject = null;
-      camDetail.hidden = !on;
-      prefs.camera = on;
-      if (!on) return;
-      try {
-        camStream = await getCamera(prefs.cameraId || undefined);
-        bubbleVideo.srcObject = camStream;
-        void bubbleVideo.play().catch(() => undefined);
-        const devs = await listDevices('videoinput');
-        const current = camStream.getVideoTracks()[0]?.getSettings().deviceId ?? '';
-        camSelectHolder.replaceChildren(
-          select('cam-device', 'Camera device', devs, prefs.cameraId || current, async (id) => {
-            prefs.cameraId = id;
-            await setupCam(true);
-          }),
-        );
-        showNotice('');
-        requestAnimationFrame(layoutBubble);
-        announce('Camera on');
-      } catch (err) {
-        prefs.camera = false;
-        camRow.input.checked = false;
-        camDetail.hidden = true;
-        showNotice(describeMediaError(err, 'camera'));
+    const camRow = switchRow({ id: 'opt-cam', iconName: 'camera', title: 'Camera', desc: 'Show yourself in a bubble', checked: false, onChange: (v) => void setDevice('camera', v) });
+
+    async function setDevice(kind: 'microphone' | 'camera', on: boolean) {
+      const isMic = kind === 'microphone';
+      const device = isMic ? mic : cam;
+      const row = isMic ? micRow : camRow;
+      const detail = isMic ? micDetail : camDetail;
+      const holder = isMic ? micSelectHolder : camSelectHolder;
+      const enabledKey = isMic ? 'mic' : 'camera';
+      const idKey = isMic ? 'micId' : 'cameraId';
+      if (isMic) stopMeter();
+      else bubbleVideo.srcObject = null;
+      prefs[enabledKey] = on;
+      detail.hidden = !on;
+      holder.replaceChildren();
+      if (!on) {
+        device.stop();
+        updateStart();
+        return;
       }
-    };
-    const camRow = switchRow({ id: 'opt-cam', iconName: 'camera', title: 'Camera', desc: 'Show yourself in a bubble', checked: false, onChange: (v) => void setupCam(v) });
+      try {
+        const request = device.enable(() => (isMic ? getMic : getCamera)(prefs[idKey]));
+        updateStart();
+        const stream = await request;
+        if (!stream || !modal.dialog.open) return;
+        if (isMic) startMeter(stream);
+        else {
+          bubbleVideo.srcObject = stream;
+          void bubbleVideo.play().catch(() => undefined);
+          layoutBubble();
+        }
+        const devices = await listDevices(isMic ? 'audioinput' : 'videoinput');
+        if (device.stream !== stream || !modal.dialog.open) return;
+        const currentId = stream.getTracks()[0]?.getSettings().deviceId;
+        if (currentId) prefs[idKey] = currentId;
+        if (devices.length) holder.append(select(isMic ? 'mic-device' : 'cam-device', isMic ? 'Microphone device' : 'Camera device', devices, prefs[idKey], (id) => {
+          prefs[idKey] = id;
+          void setDevice(kind, true);
+        }));
+        announce(isMic ? 'Microphone on' : 'Camera on');
+      } catch (err) {
+        if (!modal.dialog.open) return;
+        row.input.checked = false;
+        await setDevice(kind, false);
+        showNotice(describeMediaError(err, kind));
+      } finally {
+        updateStart();
+      }
+    }
 
     // ---- Other options ---------------------------------------------------------------
     const sysRow = switchRow({
@@ -277,7 +280,7 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
     );
 
     const cancel = h('button', { class: 'btn ghost', type: 'button' }, 'Cancel');
-    const start = h('button', { class: 'btn primary lg', type: 'button' }, icon('record', 20), 'Start recording');
+    const start = h('button', { class: 'btn primary lg', type: 'button' }, 'Choose screen');
     const body = h(
       'div',
       { class: 'modal-body setup' },
@@ -293,28 +296,44 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
       h('div', { class: 'modal-actions sticky' }, cancel, start),
     );
 
-    const finish = (result?: SetupResult) => {
-      stopMeter();
-      if (!result) {
-        stopStream(micStream);
-        stopStream(camStream);
-      }
-      resolve(result);
-    };
     const modal = openModal({
       title: 'New recording',
       body,
       className: 'sheet',
       onClose: () => {
-        if (!started) finish(undefined);
+        observer.disconnect();
+        stopMeter();
+        bubbleVideo.srcObject = null;
+        mic.stop();
+        cam.stop();
+        if (!finished) resolve(undefined);
       },
     });
     cancel.addEventListener('click', modal.close);
-    start.addEventListener('click', () => {
-      started = true;
-      savePrefs(prefs);
-      finish({ prefs, micStream, camStream });
-      modal.close();
+    start.addEventListener('click', async () => {
+      if (start.disabled || finished) return;
+      sharing = true;
+      updateStart();
+      // Call the picker directly in the click handler, while user activation is valid.
+      body.inert = true;
+      try {
+        const display = await requestDisplay(prefs);
+        if (!modal.dialog.open) {
+          stopStream(display);
+          return;
+        }
+        finished = true;
+        savePrefs(prefs);
+        stopMeter();
+        resolve({ prefs, display, micStream: mic.take(), camStream: cam.take() });
+        modal.close();
+      } catch (err) {
+        if (modal.dialog.open) showNotice((err as Error).message);
+      } finally {
+        sharing = false;
+        body.inert = false;
+        updateStart();
+      }
     });
     modal.dialog.addEventListener('keydown', (e) => {
       const el = e.target as HTMLElement;
@@ -324,15 +343,6 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
       }
     });
 
-    // Restore saved choices (asks for permission only for devices the user had on before).
-    if (initial.mic) {
-      micRow.input.checked = true;
-      void setupMic(true);
-    }
-    if (initial.camera) {
-      camRow.input.checked = true;
-      void setupCam(true);
-    }
     start.focus();
   });
 }
