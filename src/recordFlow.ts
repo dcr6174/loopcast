@@ -5,7 +5,7 @@ import { formatDuration } from './lib/format';
 import { resolveShortcut, isTypingTarget } from './lib/shortcuts';
 import { loadPrefs } from './prefs';
 import { RecordingBar } from './recordingBar';
-import { openSetup } from './views/setup';
+import { openSetup, type SetupResult } from './views/setup';
 import { stopStream } from './devices';
 import { isStorageAvailable, requestPersistence } from './db';
 
@@ -16,8 +16,9 @@ export interface FlowResult {
   id?: string;
 }
 
-function countdownOverlay(seconds: number, signal: { cancelled: boolean }): Promise<boolean> {
+function countdownOverlay(seconds: number, signal: AbortSignal): Promise<boolean> {
   return new Promise((resolve) => {
+    if (signal.aborted) return resolve(false);
     const num = h('div', { class: 'count-num', 'aria-hidden': 'true' });
     const cancel = h('button', { class: 'btn ghost', type: 'button' }, 'Cancel');
     const overlay = h(
@@ -33,6 +34,7 @@ function countdownOverlay(seconds: number, signal: { cancelled: boolean }): Prom
     let n = seconds;
     const finish = (ok: boolean) => {
       clearInterval(timer);
+      signal.removeEventListener('abort', abort);
       document.removeEventListener('keydown', onKey, true);
       overlay.remove();
       resolve(ok);
@@ -43,7 +45,6 @@ function countdownOverlay(seconds: number, signal: { cancelled: boolean }): Prom
       overlay.setAttribute('aria-label', `Recording starts in ${n}`);
     };
     const timer = window.setInterval(() => {
-      if (signal.cancelled) return finish(false);
       n--;
       if (n <= 0) return finish(true);
       show();
@@ -51,15 +52,13 @@ function countdownOverlay(seconds: number, signal: { cancelled: boolean }): Prom
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        signal.cancelled = true;
         finish(false);
       }
     };
     document.addEventListener('keydown', onKey, true);
-    cancel.addEventListener('click', () => {
-      signal.cancelled = true;
-      finish(false);
-    });
+    const abort = () => finish(false);
+    signal.addEventListener('abort', abort, { once: true });
+    cancel.addEventListener('click', abort);
     show();
   });
 }
@@ -73,36 +72,45 @@ const endMessages: Partial<Record<EndReason, string>> = {
 /** Runs the whole flow. Resolves with the saved recording id (or undefined when cancelled). */
 export async function runRecordFlow(): Promise<FlowResult> {
   if (active) return {};
-  if (!(await isStorageAvailable())) {
-    toast('Loopcast cannot store recordings in this browser (private mode or storage blocked). Use a normal window to record.', 'error', 9000);
-    return {};
-  }
   active = true;
-  const setup = await openSetup(loadPrefs());
-  if (!setup) {
-    active = false;
+  try {
+    if (!(await isStorageAvailable())) {
+      toast('Loopcast cannot store recordings in this browser. Open a normal window with site storage enabled.', 'error', 9000);
+      return {};
+    }
+    const setup = await openSetup(loadPrefs());
+    return setup ? await record(setup) : {};
+  } catch (err) {
+    toast((err as Error).message || 'Recording setup could not open.', 'error', 9000);
     return {};
+  } finally {
+    active = false;
   }
+}
+
+async function record(setup: SetupResult): Promise<FlowResult> {
   const { prefs } = setup;
   let bar: RecordingBar | undefined;
   let session: CaptureSession | undefined;
   const origTitle = document.title;
+  const background = document.querySelectorAll<HTMLElement>('header.top, main, footer.foot');
+  background.forEach((el) => { el.inert = true; });
   const cleanup = () => {
     bar?.destroy();
+    background.forEach((el) => { el.inert = false; });
     document.body.classList.remove('is-recording');
     document.title = origTitle;
     window.removeEventListener('beforeunload', guard);
     document.removeEventListener('keydown', onKey);
-    active = false;
   };
   const guard = (e: BeforeUnloadEvent) => {
     e.preventDefault();
     e.returnValue = '';
   };
+  const beforeStart = new AbortController();
   let stopping = false;
   const finishRecording = async (reason?: EndReason, message?: string): Promise<FlowResult> => {
-    if (!session || stopping) return {};
-    stopping = true;
+    if (!session) return {};
     try {
       const meta = await session.stop();
       if (reason && reason !== 'user') toast(message ?? endMessages[reason] ?? 'Recording saved.', reason === 'sharing-ended' ? 'info' : 'error', 8000);
@@ -110,8 +118,6 @@ export async function runRecordFlow(): Promise<FlowResult> {
     } catch (err) {
       toast((err as Error).message || 'Saving failed.', 'error', 9000);
       return {};
-    } finally {
-      cleanup();
     }
   };
   const toggle = () => {
@@ -123,7 +129,15 @@ export async function runRecordFlow(): Promise<FlowResult> {
   };
   let resolveDone!: (r: FlowResult) => void;
   const done = new Promise<FlowResult>((r) => (resolveDone = r));
-  const stopNow = (reason?: EndReason, message?: string) => void finishRecording(reason, message).then(resolveDone);
+  const stopNow = (reason?: EndReason, message?: string) => {
+    if (stopping || !session) return;
+    if (session.state !== 'recording' && session.state !== 'paused') {
+      beforeStart.abort();
+      return;
+    }
+    stopping = true;
+    void finishRecording(reason, message).then(resolveDone);
+  };
   const onKey = (e: KeyboardEvent) => {
     const el = e.target as HTMLElement | null;
     if (isTypingTarget(el?.tagName, !!el?.isContentEditable)) return;
@@ -140,6 +154,7 @@ export async function runRecordFlow(): Promise<FlowResult> {
 
   try {
     session = new CaptureSession(
+      setup.display,
       {
         systemAudio: prefs.systemAudio,
         quality: prefs.quality,
@@ -161,11 +176,10 @@ export async function runRecordFlow(): Promise<FlowResult> {
     void requestPersistence();
 
     if (prefs.countdown) {
-      const sig = { cancelled: false };
-      const ok = await countdownOverlay(3, sig);
+      const ok = await countdownOverlay(3, beforeStart.signal);
       if (!ok || session.autoStopReason) {
         await session.cancel();
-        cleanup();
+        if (session.autoStopReason) toast('Sharing ended before recording started.');
         return {};
       }
     }
@@ -178,12 +192,14 @@ export async function runRecordFlow(): Promise<FlowResult> {
     if (prefs.floatingBar) void bar.popOut();
     return await done;
   } catch (err) {
+    stopStream(setup.display);
     stopStream(setup.micStream);
     stopStream(setup.camStream);
     if (session) await session.cancel().catch(() => undefined);
-    cleanup();
     const msg = err instanceof CaptureError ? err.message : `Recording could not start: ${(err as Error).message}`;
     toast(msg, 'error', 9000);
     return {};
+  } finally {
+    cleanup();
   }
 }

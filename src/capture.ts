@@ -42,13 +42,35 @@ export function chooseMime(): MimeChoice | undefined {
   return pickMime((m) => MediaRecorder.isTypeSupported(m));
 }
 
+/** Open the browser picker synchronously from the setup button's click. */
+export async function requestDisplay(options: Pick<CaptureOptions, 'systemAudio' | 'quality' | 'fps60'>): Promise<MediaStream> {
+  if (!supportsRecording() || !chooseMime()) {
+    throw new CaptureError('Screen recording requires a supported desktop browser and a secure page (HTTPS or localhost).', 'unsupported');
+  }
+  try {
+    return await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: options.fps60 ? 60 : qualityById(options.quality).fps } },
+      audio: options.systemAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
+    });
+  } catch (err) {
+    const name = (err as DOMException)?.name;
+    if (name === 'NotAllowedError' || name === 'AbortError' || name === 'SecurityError') {
+      throw new CaptureError('Screen sharing was cancelled or blocked. Choose a screen to try again, or close setup.', 'denied');
+    }
+    if (name === 'NotReadableError') {
+      throw new CaptureError('Your computer could not share this screen. Check screen-recording access in your system settings and try again.', 'other');
+    }
+    throw new CaptureError('The screen picker could not open. Return to this tab and choose a screen again.', 'other');
+  }
+}
+
 export class CaptureSession {
   state: 'new' | 'ready' | 'recording' | 'paused' | 'stopped' = 'new';
   readonly id = newId();
   notices: string[] = [];
   hasSystemAudio = false;
 
-  private display?: MediaStream;
+  private output?: MediaStream;
   private screenVideo = document.createElement('video');
   private camVideo?: HTMLVideoElement;
   private canvas = document.createElement('canvas');
@@ -70,6 +92,7 @@ export class CaptureSession {
   private errored?: { reason: EndReason; message?: string };
 
   constructor(
+    private readonly display: MediaStream,
     private readonly opts: CaptureOptions,
     private readonly events: CaptureEvents = {},
   ) {}
@@ -83,42 +106,21 @@ export class CaptureSession {
     return this.mime?.label ?? '';
   }
 
-  /** Opens the browser's share picker and builds the pipeline. Must be called from a click. */
+  /** Build the recording pipeline for the screen chosen in setup. */
   async prepare(): Promise<void> {
     const mime = chooseMime();
-    if (!mime) throw new CaptureError('This browser cannot record video. Try the latest Chrome, Edge or Firefox on a computer.', 'unsupported');
+    if (!mime) throw new CaptureError('This browser cannot record video.', 'unsupported');
     this.mime = mime;
     const q = qualityById(this.opts.quality);
     const fps = this.opts.fps60 ? 60 : q.fps;
-
-    // The audio context is created while the click is still fresh so it is allowed to run.
-    this.audioCtx = new AudioContext();
-    void this.audioCtx.resume();
-
-    try {
-      this.display = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: fps, max: 60 }, cursor: 'always' } as MediaTrackConstraints,
-        audio: this.opts.systemAudio
-          ? ({ echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: false } as MediaTrackConstraints)
-          : false,
-      });
-    } catch (err) {
-      this.disposeAudio();
-      const name = (err as DOMException)?.name;
-      if (name === 'NotAllowedError' || name === 'AbortError' || name === 'SecurityError') {
-        throw new CaptureError('Sharing was cancelled or blocked. Press Record again and choose a screen, window or tab to share.', 'denied');
-      }
-      throw new CaptureError(`Could not start screen capture (${(err as Error).message || name}). Try again, or use a different browser.`, 'other');
-    }
-
     const vt = this.display.getVideoTracks()[0];
-    if (!vt) throw new CaptureError('No video was shared. Press Record again and pick something to share.', 'other');
-    vt.addEventListener('ended', () => void this.autoStop('sharing-ended'));
+    this.checkDisplay();
+    vt.addEventListener('ended', () => this.autoStop('sharing-ended'), { once: true });
 
     this.screenVideo.muted = true;
     this.screenVideo.playsInline = true;
     this.screenVideo.srcObject = new MediaStream([vt]);
-    await this.screenVideo.play().catch(() => undefined);
+    void this.screenVideo.play().catch(() => undefined);
     await new Promise<void>((resolve) => {
       if (this.screenVideo.videoWidth) return resolve();
       this.screenVideo.addEventListener('loadedmetadata', () => resolve(), { once: true });
@@ -130,42 +132,47 @@ export class CaptureSession {
     const out = outputSize(src, q);
     this.canvas.width = out.w;
     this.canvas.height = out.h;
-    this.srcSize = src;
+    this.checkDisplay();
 
     if (this.opts.camStream) {
       this.camVideo = document.createElement('video');
       this.camVideo.muted = true;
       this.camVideo.playsInline = true;
       this.camVideo.srcObject = this.opts.camStream;
-      await this.camVideo.play().catch(() => undefined);
+      void this.camVideo.play().catch(() => undefined);
     }
 
     // Audio: system/tab audio and microphone are mixed into one track.
-    const dest = this.audioCtx!.createMediaStreamDestination();
     const sysTracks = this.display.getAudioTracks();
+    const micTracks = this.opts.micStream?.getAudioTracks() ?? [];
     this.hasSystemAudio = sysTracks.length > 0;
     if (this.opts.systemAudio && !this.hasSystemAudio) {
-      this.notices.push('No system audio was shared. In the picker, tick "Share tab audio" or "Share system audio" to include it.');
+      this.notices.push('No system audio was shared. To include it next time, enable audio in the share picker.');
     }
-    if (this.hasSystemAudio) this.audioCtx!.createMediaStreamSource(new MediaStream(sysTracks)).connect(dest);
-    const micTracks = this.opts.micStream?.getAudioTracks() ?? [];
-    if (micTracks.length) this.audioCtx!.createMediaStreamSource(new MediaStream(micTracks)).connect(dest);
-    const audioTracks = dest.stream.getAudioTracks();
-    this.hasAudio = this.hasSystemAudio || micTracks.length > 0;
-
     this.drawFrame();
-    const canvasStream = this.canvas.captureStream(fps);
-    const stream = new MediaStream([...canvasStream.getVideoTracks(), ...(this.hasAudio ? audioTracks : [])]);
+    this.output = this.canvas.captureStream(fps);
+    this.hasAudio = this.hasSystemAudio || micTracks.length > 0;
+    if (this.hasAudio) {
+      this.audioCtx = new AudioContext();
+      void this.audioCtx.resume().catch(() => undefined);
+      const dest = this.audioCtx.createMediaStreamDestination();
+      for (const tracks of [sysTracks, micTracks]) {
+        if (tracks.length) this.audioCtx.createMediaStreamSource(new MediaStream(tracks)).connect(dest);
+      }
+      this.output.addTrack(dest.stream.getAudioTracks()[0]);
+    }
     const pixelsPerSec = out.w * out.h * fps;
     const videoBps = Math.round(Math.min(16_000_000, Math.max(1_200_000, pixelsPerSec * 0.07)));
-    this.recorder = new MediaRecorder(stream, { mimeType: mime.mime, videoBitsPerSecond: videoBps, audioBitsPerSecond: 128_000 });
-    this.fps = fps;
+    this.recorder = new MediaRecorder(this.output, { mimeType: mime.mime, videoBitsPerSecond: videoBps, audioBitsPerSecond: 128_000 });
     this.startTicker(fps);
     this.state = 'ready';
   }
 
-  private srcSize = { w: 1920, h: 1080 };
-  private fps = 30;
+  private checkDisplay(): void {
+    if (this.display.getVideoTracks()[0]?.readyState !== 'live' || this.errored) {
+      throw new CaptureError('Screen sharing ended before recording started. Choose a screen again to record.', 'other');
+    }
+  }
 
   private startTicker(fps: number): void {
     const interval = Math.round(1000 / fps);
@@ -186,12 +193,12 @@ export class CaptureSession {
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, cw.w, cw.h);
     const sv = this.screenVideo;
-    if (sv.videoWidth) {
+    if (sv.readyState >= 2 && sv.videoWidth) {
       const r = fitRect({ w: sv.videoWidth, h: sv.videoHeight }, cw);
       ctx.drawImage(sv, r.x, r.y, r.w, r.h);
     }
     const cam = this.camVideo;
-    if (cam && cam.videoWidth) {
+    if (cam && cam.readyState >= 2 && cam.videoWidth) {
       const b = bubbleRect(this.opts.bubble, cw);
       const crop = coverCrop({ w: cam.videoWidth, h: cam.videoHeight }, { w: b.w, h: b.h });
       ctx.save();
@@ -233,7 +240,8 @@ export class CaptureSession {
 
   /** Called after the countdown. Creates the library entry and starts the recorder. */
   async start(): Promise<void> {
-    if (this.state !== 'ready' || !this.recorder || !this.mime) return;
+    this.checkDisplay();
+    if (this.state !== 'ready' || !this.recorder || !this.mime) throw new CaptureError('Recording setup did not finish. Please try again.', 'other');
     const now = Date.now();
     this.startedAt = now;
     const meta: Meta = {
@@ -256,6 +264,7 @@ export class CaptureSession {
     } catch (err) {
       throw new CaptureError('Loopcast could not save to this browser. Free up some disk space or leave private browsing, then try again.', 'storage');
     }
+    this.checkDisplay();
     this.writer = new ChunkWriter(chunkBackend, this.id, 0, (_err, quota) => {
       void this.autoStop(quota ? 'storage-full' : 'error', quota ? 'Your device is out of storage space.' : 'Saving the recording failed.');
     });
@@ -267,9 +276,9 @@ export class CaptureSession {
       }
     };
     this.recorder.onerror = () => void this.autoStop('error', 'The recorder stopped unexpectedly.');
-    this.state = 'recording';
-    this.segmentStart = performance.now();
     this.recorder.start(1000);
+    this.segmentStart = performance.now();
+    this.state = 'recording';
   }
 
   pause(): void {
@@ -286,8 +295,8 @@ export class CaptureSession {
     this.state = 'recording';
   }
 
-  private async autoStop(reason: EndReason, message?: string): Promise<void> {
-    if (this.state === 'stopped' || this.stopping) return;
+  private autoStop(reason: EndReason, message?: string): void {
+    if (this.state === 'stopped' || this.stopping || this.errored) return;
     this.errored = { reason, message };
     this.events.onAutoStop?.(reason, message);
   }
@@ -352,7 +361,7 @@ export class CaptureSession {
     this.ticker?.terminate();
     this.ticker = undefined;
     if (this.fallbackTimer) clearInterval(this.fallbackTimer);
-    for (const s of [this.display, this.opts.micStream, this.opts.camStream]) s?.getTracks().forEach((t) => t.stop());
+    for (const s of [this.display, this.opts.micStream, this.opts.camStream, this.output]) s?.getTracks().forEach((t) => t.stop());
     this.screenVideo.srcObject = null;
     if (this.camVideo) this.camVideo.srcObject = null;
     this.disposeAudio();

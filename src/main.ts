@@ -28,6 +28,7 @@ async function render(): Promise<void> {
   const r = route();
   const hooks = {
     record: async () => {
+      if (isRecordingActive()) return;
       const res = await runRecordFlow();
       if (res.id) go(`#/r/${res.id}`);
       else if (route().name === 'home') void render();
