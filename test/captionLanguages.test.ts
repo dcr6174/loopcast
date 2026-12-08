@@ -12,7 +12,7 @@ describe('subtitle languages', () => {
 
   it('requests same-language transcription for every multilingual option', () => {
     for (const code of Object.keys(CAPTION_LANGUAGES) as CaptionLanguage[]) {
-      if (code.startsWith('en') || code === 'te') continue;
+      if (code.startsWith('en') || ['te', 'hi', 'kn', 'ml'].includes(code)) continue;
       expect(speechModel(code, 'base')).toEqual({
         id: 'onnx-community/whisper-base', generation: { language: code, task: 'transcribe' },
       });
@@ -23,7 +23,9 @@ describe('subtitle languages', () => {
     expect(captionLanguage(undefined)).toBe('en');
     expect(captionLanguage('__proto__')).toBe('en');
     expect(captionLanguage('te')).toBe('te');
-    expect(speechModel('te', 'small').id).toBe('adalat-ai/koyal-te-120m-1.0-onnx');
+    for (const code of ['te', 'hi', 'kn', 'ml'] as const) {
+      expect(speechModel(code, 'small').id).toBe(`adalat-ai/koyal-${code}-120m-1.0-onnx`);
+    }
     const text = 'మీ అందరికీ నమస్కారం.';
     const cues = trimCues([{ start: 0.5, end: 3, text }], 1, 2);
     expect(toSRT(cues)).toContain('00:00:00,000 --> 00:00:01,000\n' + text);

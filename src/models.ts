@@ -14,9 +14,22 @@ export function captionLanguage(value: unknown): CaptionLanguage {
   return typeof value === 'string' && Object.hasOwn(CAPTION_LANGUAGES, value) ? value as CaptionLanguage : 'en';
 }
 
+const KOYAL_MODELS: Partial<Record<CaptionLanguage, { revision: string; bytes: number }>> = {
+  te: { revision: '0b92030b0a224cbdbfc55991cbe2be50eb1a7e67', bytes: 200_961_881 },
+  hi: { revision: '7430294230d0eb468efaba028bf410226a8c5ca4', bytes: 200_962_296 },
+  kn: { revision: '6ec535ac40b50f7046f17fa1f5eea32360acdefd', bytes: 200_962_365 },
+  ml: { revision: 'ed18dec018d95dd099ce22dbd6e951dd1e28bf55', bytes: 200_962_636 },
+};
+
+export function koyalModel(language: CaptionLanguage) {
+  const model = KOYAL_MODELS[language];
+  return model && { ...model, id: `adalat-ai/koyal-${language}-120m-1.0-onnx`, name: CAPTION_LANGUAGES[language].split(' · ')[0] };
+}
+
 export function speechModel(language: CaptionLanguage, quality: CaptionQuality) {
   const english = language.split('-')[0] === 'en';
-  if (language === 'te') return { id: 'adalat-ai/koyal-te-120m-1.0-onnx', generation: {} };
+  const koyal = koyalModel(language);
+  if (koyal) return { id: koyal.id, generation: {} };
   return {
     id: `onnx-community/whisper-${quality}${english ? '.en' : ''}`,
     // English-only weights have no language or task tokens. Multilingual weights require both.
