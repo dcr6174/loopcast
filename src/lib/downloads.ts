@@ -3,6 +3,9 @@ import { wavSize } from './wav';
 
 export type DownloadKind =
   | 'video-original'
+  | 'video-screen'
+  | 'video-captioned'
+  | 'video-screen-captioned'
   | 'video-convert'
   | 'audio-wav'
   | 'audio-encoded'
@@ -13,7 +16,7 @@ export type DownloadKind =
 
 export interface DownloadItem {
   kind: DownloadKind;
-  group: 'Video' | 'Audio only' | 'Transcript' | 'Trim';
+  group: 'Video' | 'Subtitled video' | 'Audio only' | 'Transcript' | 'Trim';
   label: string;
   /** File type shown next to the label, e.g. "WAV". */
   type: string;
@@ -34,6 +37,8 @@ export interface DownloadContext {
   /** Stored mime of the original, e.g. "video/webm;codecs=vp9,opus". */
   mime: string;
   hasAudio: boolean;
+  hasCamera?: boolean;
+  screenBytes?: number;
   hasTranscript: boolean;
   transcriptBytes?: { srt: number; vtt: number; txt: number };
   /** Selected trim range length in seconds, when a trim is set (player only). */
@@ -52,7 +57,8 @@ export const ENCODED_AUDIO_BPS = 128_000;
 export function buildDownloadItems(c: DownloadContext): DownloadItem[] {
   const items: DownloadItem[] = [];
   const origExt = isMp4(c.mime) ? 'mp4' : 'webm';
-  items.push({ kind: 'video-original', group: 'Video', label: 'Original video', type: origExt.toUpperCase(), size: c.size, ext: origExt });
+  items.push({ kind: 'video-original', group: 'Video', label: c.hasCamera ? 'With camera bubble' : 'Original video', type: origExt.toUpperCase(), size: c.size, ext: origExt });
+  if (c.screenBytes) items.push({ kind: 'video-screen', group: 'Video', label: 'Without camera bubble', type: origExt.toUpperCase(), size: c.screenBytes, ext: origExt });
   const other = origExt === 'mp4' ? 'webm' : 'mp4';
   const canOther = other === 'mp4' ? c.canMp4 : c.canWebm;
   if (canOther) {
@@ -66,6 +72,10 @@ export function buildDownloadItems(c: DownloadContext): DownloadItem[] {
       ext: other,
       mime: other === 'mp4' ? 'video/mp4' : 'video/webm',
     });
+  }
+  if (c.hasTranscript) {
+    items.push({ kind: 'video-captioned', group: 'Subtitled video', label: c.hasCamera ? 'With camera and subtitles' : 'Video with subtitles', type: origExt.toUpperCase(), slow: true, ext: origExt });
+    if (c.screenBytes) items.push({ kind: 'video-screen-captioned', group: 'Subtitled video', label: 'Subtitles without camera', type: origExt.toUpperCase(), slow: true, ext: origExt });
   }
   const noAudio = !c.hasAudio;
   const reason = 'No audio was recorded';

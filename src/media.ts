@@ -1,5 +1,7 @@
 // Browser media helpers: thumbnails, duration repair, re-encoding, audio extraction.
 import { encodeWav, mixToMono } from './lib/wav';
+import { captionVideo } from './captionVideo';
+import type { Segment } from './lib/subtitles';
 import { needsDurationFix } from './lib/mime';
 
 export function makeVideo(blob: Blob): { video: HTMLVideoElement; url: string } {
@@ -83,6 +85,7 @@ export interface EncodeOptions {
   sourceMime: string;
   onProgress?: (fraction: number) => void;
   signal?: AbortSignal;
+  captions?: Segment[];
 }
 
 /**
@@ -94,18 +97,24 @@ export async function reencodeRange(blob: Blob, o: EncodeOptions): Promise<Blob>
   const { video, url } = makeVideo(blob);
   let ctx: AudioContext | undefined;
   let recorder: MediaRecorder | undefined;
+  let subtitles: ReturnType<typeof captionVideo> | undefined;
+  const tracks: MediaStreamTrack[] = [];
   try {
     await fixDuration(video, o.sourceMime);
     const total = Number.isFinite(video.duration) ? video.duration : o.end;
     const end = Math.min(o.end, total);
     await seekTo(video, o.start);
-    const tracks: MediaStreamTrack[] = [];
-    if (o.video) {
+    if (o.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+    if (o.video && o.captions?.length) {
+      subtitles = captionVideo(video, o.captions);
+      tracks.push(subtitles.track);
+    } else if (o.video) {
       const stream = (video as HTMLVideoElement & { captureStream(): MediaStream }).captureStream();
       tracks.push(...stream.getVideoTracks());
     }
     if (o.hasAudio) {
-      ctx = new AudioContext();
+      ctx = new AudioContext({ latencyHint: 'interactive' });
+      await ctx.resume();
       const src = ctx.createMediaElementSource(video);
       const dest = ctx.createMediaStreamDestination();
       src.connect(dest);
@@ -142,6 +151,8 @@ export async function reencodeRange(blob: Blob, o: EncodeOptions): Promise<Blob>
     return new Blob(parts, { type: o.mime });
   } finally {
     if (recorder && recorder.state !== 'inactive') recorder.stop();
+    subtitles?.close();
+    tracks.forEach(t => t.stop());
     video.pause();
     video.removeAttribute('src');
     video.load();

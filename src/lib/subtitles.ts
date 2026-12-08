@@ -63,3 +63,10 @@ export function toTXT(segments: Segment[], timestamps = false): string {
     .map((s) => (timestamps ? `[${shortStamp(s.start)}] ${s.text}` : s.text))
     .join('\n');
 }
+
+/** Keep only the portion of each cue inside a trimmed copy, on its new timeline. */
+export function trimCues(segments: Segment[], start: number, end: number): Segment[] {
+  return segments.filter(s => s.end > start && s.start < end).map(s => ({
+    start: Math.max(start, s.start) - start, end: Math.min(end, s.end) - start, text: s.text,
+  }));
+}

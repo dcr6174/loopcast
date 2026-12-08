@@ -13,12 +13,15 @@ export interface TranscriptPanel {
   el: HTMLElement;
   /** Highlights the line being spoken. */
   setActive(index: number): void;
+  generate(): Promise<void>;
   destroy(): void;
 }
 
 export function createTranscriptPanel(meta: Meta, hooks: { onSeek(t: number): void; onChange(meta: Meta): void }): TranscriptPanel {
   const root = h('div', { class: 'tpanel' });
   let job: TranscribeJob | undefined;
+  let preparing = false;
+  let disposed = false;
   let query = '';
   let activeIdx = -1;
   let listEl: HTMLElement | undefined;
@@ -48,14 +51,14 @@ export function createTranscriptPanel(meta: Meta, hooks: { onSeek(t: number): vo
     });
     const hintText = (k: ModelKey) => `${MODELS[k].size}. English speech. Downloaded once, then kept in your browser.`;
     const hint = h('p', { class: 'hint' }, hintText(prefs.transcribeModel));
-    const go = h('button', { class: 'btn primary', type: 'button', id: 'transcribe-btn' }, 'Transcribe');
+    const go = h('button', { class: 'btn primary', type: 'button', id: 'transcribe-btn' }, 'Generate English subtitles');
     go.addEventListener('click', start);
     root.append(
       h(
         'div',
         { class: 'empty small' },
         icon('captions', 24),
-        h('h3', null, 'Add a transcript'),
+        h('h3', null, 'Subtitles and transcript'),
         h('p', null, 'Turn the speech into text you can search, click to jump, and export. It runs on this device.'),
         seg,
         hint,
@@ -95,7 +98,11 @@ export function createTranscriptPanel(meta: Meta, hooks: { onSeek(t: number): vo
   }
 
   async function start() {
-    const blob = await getBlob(meta.id);
+    if (disposed || preparing || job || !meta.hasAudio) return;
+    preparing = true;
+    const blob = await getBlob(meta.id).catch(() => undefined);
+    preparing = false;
+    if (disposed) return;
     if (!blob) {
       toast('The recording file is missing from this browser.', 'error');
       return;
@@ -116,6 +123,7 @@ export function createTranscriptPanel(meta: Meta, hooks: { onSeek(t: number): vo
     });
     try {
       const out = await job.promise;
+      if (disposed) return;
       const transcript: Transcript = { segments: out.segments, model: MODELS[model].id, device: out.device, createdAt: Date.now() };
       const next = (await updateMeta(meta.id, { transcript })) ?? { ...meta, transcript };
       Object.assign(meta, next);
@@ -123,6 +131,7 @@ export function createTranscriptPanel(meta: Meta, hooks: { onSeek(t: number): vo
       announce('Transcript ready');
       renderReady();
     } catch (err) {
+      if (disposed) return;
       const e = err as Error;
       if (e.name === 'AbortError') {
         toast('Transcription cancelled.');
@@ -231,6 +240,7 @@ export function createTranscriptPanel(meta: Meta, hooks: { onSeek(t: number): vo
   return {
     el: root,
     setActive,
-    destroy: () => job?.cancel(),
+    generate: start,
+    destroy: () => { disposed = true; job?.cancel(); },
   };
 }

@@ -12,6 +12,7 @@ interface PipApi {
 export interface BarHandlers {
   onToggle(): void;
   onStop(): void;
+  onPen(): void;
   onKey(e: KeyboardEvent): void;
 }
 
@@ -47,7 +48,7 @@ export class RecordingBar {
     if (!pipSupported() || this.pipWin) return !!this.pipWin;
     try {
       const api = (window as unknown as { documentPictureInPicture: PipApi }).documentPictureInPicture;
-      const win = await api.requestWindow({ width: 360, height: 84 });
+      const win = await api.requestWindow({ width: 440, height: 84 });
       if (this.destroyed) {
         win.close();
         return false;
@@ -96,6 +97,10 @@ export class RecordingBar {
       h('span', { class: 'rec-dot', 'aria-hidden': 'true' }),
       this.timeEl,
       this.toggleBtn,
+      h('button', { class: 'bar-btn pen-btn', type: 'button', title: 'Draw on the recording', onclick: () => {
+        if (this.pipWin) { this.pipWin.close(); window.focus(); }
+        this.handlers.onPen();
+      } }, icon('pen', 16, this.doc), 'Pen'),
       stopBtn,
       this.popBtn,
     );
