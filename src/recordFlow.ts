@@ -8,6 +8,7 @@ import { RecordingBar } from './recordingBar';
 import { openSetup, type SetupResult } from './views/setup';
 import { stopStream } from './devices';
 import { isStorageAvailable, requestPersistence } from './db';
+import { acquireOwnership, type Release } from './ownership';
 
 let active = false;
 export const isRecordingActive = () => active;
@@ -90,6 +91,7 @@ export async function runRecordFlow(): Promise<FlowResult> {
 
 async function record(setup: SetupResult): Promise<FlowResult> {
   const { prefs } = setup;
+  let release: Release | undefined;
   let bar: RecordingBar | undefined;
   let session: CaptureSession | undefined;
   const origTitle = document.title;
@@ -153,6 +155,8 @@ async function record(setup: SetupResult): Promise<FlowResult> {
   };
 
   try {
+    release = await acquireOwnership();
+    if (!release) throw new Error('Another Loopcast tab is recording or recovering. Stop it there before starting a new recording.');
     session = new CaptureSession(
       setup.display,
       {
@@ -200,6 +204,6 @@ async function record(setup: SetupResult): Promise<FlowResult> {
     toast(msg, 'error', 9000);
     return {};
   } finally {
-    cleanup();
+    try { cleanup(); } finally { release?.(); }
   }
 }
