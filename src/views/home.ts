@@ -1,11 +1,12 @@
 // Home: the Record button and the library.
 import { supportsRecording } from '../capture';
-import { deleteRecording, getBlob, listRecordings, type Meta } from '../db';
+import { getBlob, listRecordings, type Meta } from '../db';
 import { clear, h, toast } from '../dom';
 import { icon } from '../icons';
 import { formatDate, formatDuration, formatSize } from '../lib/format';
 import { resolveShortcut, isTypingTarget } from '../lib/shortcuts';
-import { recoverRecording } from '../recovery';
+import { recoverRecording, discardRecording } from '../recovery';
+import { ownershipAvailable } from '../ownership';
 import { downloadMenu } from './downloadMenu';
 import { showShortcuts } from './shortcutsDialog';
 
@@ -90,6 +91,7 @@ export async function renderHome(root: HTMLElement, hooks: HomeHooks): Promise<(
     storageError = true;
   }
   const unfinished = list.filter((m) => m.status === 'recording');
+  const canRecover = unfinished.length ? await ownershipAvailable() : true;
   const ready = list.filter((m) => m.status === 'ready');
 
   const recordBtn = h('button', { class: 'btn primary record-btn', type: 'button', id: 'record-btn', disabled: !canRecord || storageError }, icon('record', 19), 'New recording', canRecord && !storageError ? h('kbd', { 'aria-hidden': 'true' }, 'R') : null);
@@ -118,7 +120,7 @@ export async function renderHome(root: HTMLElement, hooks: HomeHooks): Promise<(
     ),
   );
 
-  const recover = unfinished.map((m) => {
+  const recover = (canRecover ? unfinished : []).map((m) => {
     const msg = h('p', { class: 'recover-text' }, h('strong', null, 'Recover last recording?'), ` Loopcast found an unfinished recording from ${formatDate(m.createdAt)} (${formatSize(m.size)}). The browser or tab closed before it was saved.`);
     const keep = h('button', { class: 'btn secondary', type: 'button', 'data-recover': 'yes' }, 'Recover');
     const drop = h('button', { class: 'btn ghost', type: 'button', 'data-recover': 'no' }, 'Discard');
@@ -135,8 +137,9 @@ export async function renderHome(root: HTMLElement, hooks: HomeHooks): Promise<(
       hooks.open('');
     });
     drop.addEventListener('click', async () => {
-      await deleteRecording(m.id);
-      toast('Discarded.');
+      keep.disabled = drop.disabled = true;
+      try { await discardRecording(m.id); toast('Discarded.'); }
+      catch (err) { toast((err as Error).message, 'error'); }
       hooks.open('');
     });
     return box;
@@ -156,7 +159,7 @@ export async function renderHome(root: HTMLElement, hooks: HomeHooks): Promise<(
     ),
   );
 
-  root.append(h('section', { class: 'page' }, hero, unsupported, storageNotice, ...recover, library));
+  root.append(h('section', { class: 'page' }, hero, unsupported, storageNotice, ...(!canRecover && unfinished.length ? [h('div', { class: 'notice info', role: 'status' }, h('p', null, 'A recording may be active in another tab. Recovery and discard are unavailable until ownership is released. Refresh the library after stopping the recording.'))] : []), ...recover, library));
 
   const onKey = (e: KeyboardEvent) => {
     if (root.inert || document.querySelector('dialog[open]')) return;

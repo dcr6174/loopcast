@@ -1,4 +1,5 @@
 import { deleteEverything, listRecordings, storageEstimate } from '../db';
+import { withOwnership } from '../ownership';
 import { confirmDialog, h, toast } from '../dom';
 import { icon, type IconName } from '../icons';
 import { formatSize } from '../lib/format';
@@ -48,8 +49,8 @@ function storage(onClear: () => void): HTMLElement {
   const wipe = h('button', { class: 'btn danger', type: 'button', id: 'delete-all' }, icon('trash', 16), 'Delete everything');
   wipe.onclick = async () => {
     if (!await confirmDialog({ title: 'Delete everything?', message: 'This permanently erases recordings, transcripts and preferences in this browser.', confirm: 'Delete everything', danger: true })) return;
-    try { await deleteEverything(); clearPrefs(); toast('Local recordings and preferences deleted.'); onClear(); }
-    catch { toast('Could not clear local storage. Please try again.', 'error'); }
+    try { await withOwnership(deleteEverything); clearPrefs(); toast('Local recordings and preferences deleted.'); onClear(); }
+    catch (err) { toast((err as Error).message || 'Could not clear local storage.', 'error'); }
   };
   return h('section', { class: 'settings-card' }, h('h2', null, 'Local storage'), summary, quota,
     h('div', { class: 'storage-clear' }, h('h3', null, 'Clear this studio'), h('p', null, 'Download any clips you want to keep before clearing your library.'), wipe));
