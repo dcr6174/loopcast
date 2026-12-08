@@ -4,7 +4,7 @@ import { getBlob, screenKey, type Meta } from '../db';
 import { download, h, toast } from '../dom';
 import { icon } from '../icons';
 import { buildDownloadItems, groupItems, type DownloadItem } from '../lib/downloads';
-import { formatDuration, formatSize, safeFileName } from '../lib/format';
+import { formatSize, safeFileName } from '../lib/format';
 import { pickMime } from '../lib/mime';
 import { toSRT, toTXT, toVTT } from '../lib/subtitles';
 import { extractWav, pickAudioMime, reencodeRange } from '../media';
@@ -58,7 +58,7 @@ async function runItem(item: DownloadItem, meta: Meta, trim?: Range): Promise<vo
     case 'video-captioned': {
       const screen = item.kind === 'video-screen-captioned';
       const source = await blobOrThrow(screen);
-      const out = await reencodeRange(source, { start: 0, end: meta.duration, mime: meta.mime, sourceMime: meta.mime, video: true, hasAudio: meta.hasAudio, captions: segs, onProgress: progress('Adding subtitles') });
+      const out = await reencodeRange(source, { start: 0, end: meta.duration, mime: meta.mime, sourceMime: meta.mime, video: true, hasAudio: meta.hasAudio, timingRepaired: meta.timingRepaired, captions: segs, onProgress: progress('Adding subtitles') });
       download(out, `${base} (${screen ? 'without camera, ' : ''}subtitled).${item.ext}`);
       toast('Subtitled video downloaded.');
       return;
@@ -67,7 +67,7 @@ async function runItem(item: DownloadItem, meta: Meta, trim?: Range): Promise<vo
       const blob = await blobOrThrow();
       const target = pickMime(canType, item.ext === 'mp4' ? [{ mime: 'video/mp4;codecs=avc1', ext: 'mp4', label: 'MP4' }, { mime: 'video/mp4', ext: 'mp4', label: 'MP4' }] : [{ mime: 'video/webm;codecs=vp9,opus', ext: 'webm', label: 'WebM' }, { mime: 'video/webm', ext: 'webm', label: 'WebM' }]);
       if (!target) throw new Error('This browser cannot make that format.');
-      const out = await reencodeRange(blob, { start: 0, end: meta.duration, mime: target.mime, video: true, hasAudio: meta.hasAudio, sourceMime: meta.mime, onProgress: progress('Converting') });
+      const out = await reencodeRange(blob, { start: 0, end: meta.duration, mime: target.mime, video: true, hasAudio: meta.hasAudio, timingRepaired: meta.timingRepaired, sourceMime: meta.mime, onProgress: progress('Converting') });
       download(out, `${base}.${item.ext}`);
       toast('Converted and downloaded.');
       return;
@@ -95,7 +95,7 @@ async function runItem(item: DownloadItem, meta: Meta, trim?: Range): Promise<vo
     case 'trimmed': {
       if (!trim) return;
       const mime = chooseMime()?.mime ?? meta.mime;
-      const out = await reencodeRange(await blobOrThrow(), { start: trim.start, end: trim.end, mime, video: true, hasAudio: meta.hasAudio, sourceMime: meta.mime, onProgress: progress('Trimming') });
+      const out = await reencodeRange(await blobOrThrow(), { start: trim.start, end: trim.end, mime, video: true, hasAudio: meta.hasAudio, timingRepaired: meta.timingRepaired, sourceMime: meta.mime, onProgress: progress('Trimming') });
       download(out, `${base} (trimmed).${/mp4/.test(mime) ? 'mp4' : 'webm'}`);
       toast('Trimmed copy downloaded.');
     }
@@ -155,7 +155,7 @@ export function downloadMenu(opts: MenuOptions): HTMLElement {
     for (const g of groups) {
       menu.append(h('div', { class: 'menu-group', role: 'presentation' }, g.group));
       for (const it of g.items) {
-        const sub = it.disabled ? it.reason : it.slow ? `Re-encodes in real time (about ${formatDuration(it.kind === 'trimmed' && trim ? trim.end - trim.start : meta.duration)})` : undefined;
+        const sub = it.disabled ? it.reason : it.slow ? `Prepares a new file on this device` : undefined;
         const b = h(
           'button',
           { class: 'menu-item', type: 'button', role: 'menuitem', 'aria-disabled': it.disabled ? 'true' : null, title: it.disabled ? it.reason : undefined, 'data-kind': it.kind },

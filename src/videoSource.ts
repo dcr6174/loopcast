@@ -13,16 +13,9 @@ export class VideoSource {
   private closed = false;
   private callback?: number;
   private timer?: number;
-  private timestamp = 0;
-  private receivedAt = 0;
-  private clockOffset = 0;
   private pending = new Map<number, Frame>();
 
   get image(): Frame | undefined { return this.frame; }
-  get presentationTime(): number {
-    // Continue the source clock between updates (static screens and pen strokes).
-    return Math.round(this.timestamp + (performance.now() - this.receivedAt) * 1000);
-  }
   get width(): number {
     const f = this.frame;
     return !f ? 0 : 'displayWidth' in f ? f.displayWidth : 'videoWidth' in f ? f.videoWidth : f.width;
@@ -41,12 +34,6 @@ export class VideoSource {
     const deadline = window.setTimeout(ended, 6500 + delay);
     track.addEventListener('ended', ended, { once: true });
     const present = (frame: Frame) => {
-      const expected = this.presentationTime;
-      this.receivedAt = performance.now();
-      const stamp = 'timestamp' in frame ? frame.timestamp + delay * 1000 : this.receivedAt * 1000;
-      // A browser can restart a track's clock after a surface switch. Keep the encoder timeline continuous.
-      if (this.frame && Math.abs(stamp + this.clockOffset - expected) > 500_000) this.clockOffset = expected - stamp;
-      this.timestamp = stamp + this.clockOffset;
       release(this.frame);
       this.frame = frame;
       ready();

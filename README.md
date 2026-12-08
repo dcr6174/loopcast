@@ -22,7 +22,8 @@ Loopcast records your screen in a desktop browser. Add your voice and a camera b
 | Camera and pen | Drag the bubble, choose a corner, adjust its size or shape, and mirror it. New camera recordings save two versions. Both include pen marks and any recorded audio. Earlier camera recordings contain only the version with the bubble. |
 | Audio and video timing | For a consistent device delay, record a clap and open **More options → Audio and video timing**. Delay audio if you hear the clap first, or delay video if you see it first. Choose an offset up to 500 ms. |
 | Playback and trimming | Change playback speed, select a range, and save a separate clip. A trimmed copy retains available camera versions and subtitles at the new timestamps. |
-| Downloads | Choose **With camera bubble** or **Without camera bubble**. The file is MP4 or WebM, depending on the recording browser. Clips with sound can also export a WAV. Conversion, subtitled exports and trimming re-encode in real time. |
+| Pause and resume | When you save a recording with sound, Loopcast uses the encoded audio timestamps to keep it aligned with the picture across pauses. If the browser cannot rebuild the audio, it saves the original capture. To fix an older clip, open it in the player and select **Repair audio sync**. This saves a separate copy, including the camera-free version and any existing subtitles. |
+| Downloads | Choose **With camera bubble** or **Without camera bubble**. The file is MP4 or WebM, depending on the recording browser. Clips with sound can also export a WAV. Subtitled exports and trims use the file’s media timestamps on browsers with compatible codecs. |
 
 ## Subtitles and transcripts
 
