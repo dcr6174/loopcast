@@ -27,6 +27,7 @@ export class RecordingBar {
   private popBtn?: HTMLButtonElement;
   private pipWin?: Window;
   private paused = false;
+  private destroyed = false;
   private lastText = '';
 
   constructor(private readonly handlers: BarHandlers) {}
@@ -47,6 +48,10 @@ export class RecordingBar {
     try {
       const api = (window as unknown as { documentPictureInPicture: PipApi }).documentPictureInPicture;
       const win = await api.requestWindow({ width: 360, height: 84 });
+      if (this.destroyed) {
+        win.close();
+        return false;
+      }
       this.pipWin = win;
       for (const link of document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')) {
         const l = win.document.createElement('link');
@@ -120,6 +125,7 @@ export class RecordingBar {
   }
 
   destroy(): void {
+    this.destroyed = true;
     if (this.pipWin) {
       const w = this.pipWin;
       this.pipWin = undefined;

@@ -92,7 +92,7 @@ export async function renderHome(root: HTMLElement, hooks: HomeHooks): Promise<(
   const unfinished = list.filter((m) => m.status === 'recording');
   const ready = list.filter((m) => m.status === 'ready');
 
-  const recordBtn = h('button', { class: 'btn primary xl record-btn', type: 'button', id: 'record-btn', disabled: !canRecord || storageError }, icon('record', 26), 'Record');
+  const recordBtn = h('button', { class: 'btn primary record-btn', type: 'button', id: 'record-btn', disabled: !canRecord || storageError }, icon('record', 19), 'New recording', canRecord && !storageError ? h('kbd', { 'aria-hidden': 'true' }, 'R') : null);
   recordBtn.addEventListener('click', hooks.record);
 
   const unsupported = !canRecord
@@ -106,10 +106,16 @@ export async function renderHome(root: HTMLElement, hooks: HomeHooks): Promise<(
   const storageNotice = storageError ? h('div', { class: 'notice', role: 'alert' }, h('p', null, 'Loopcast cannot use browser storage here (private mode or blocked). Open it in a normal window to record and save.')) : null;
 
   const hero = h(
-    'section',
-    { class: 'hero' },
-    h('div', { class: 'hero-copy' }, h('h1', null, 'Record your screen.', h('br'), h('span', { class: 'soft' }, 'Keep it on your device.')), h('p', { class: 'lede' }, 'A private screen recorder. No account, no upload. Everything stays in this browser.')),
-    h('div', { class: 'hero-cta' }, h('div', { class: 'glow', 'aria-hidden': 'true' }), recordBtn, h('p', { class: 'hint kbd-hint' }, canRecord ? h('span', null, 'or press ', h('kbd', null, 'R')) : null)),
+    'section', { class: 'hero', 'aria-labelledby': 'studio-title' },
+    h('div', { class: 'hero-copy' },
+      h('h1', { id: 'studio-title' }, 'Record your', h('br'), h('em', null, 'screen.')),
+      h('p', { class: 'lede' }, 'Capture a walkthrough with your voice and camera. Trim, transcribe and save it right in this browser.'),
+      recordBtn,
+    ),
+    h('div', { class: 'tape-stage', 'aria-hidden': 'true' },
+      h('div', { class: 'tape-grid' }),
+      h('img', { class: 'tape', src: new URL('../assets/video-cassette.webp', import.meta.url).href, alt: '', width: 1000, height: 730, draggable: 'false' }),
+    ),
   );
 
   const recover = unfinished.map((m) => {
@@ -137,18 +143,23 @@ export async function renderHome(root: HTMLElement, hooks: HomeHooks): Promise<(
   });
 
   const grid = h('ul', { class: 'grid', 'aria-label': 'Your recordings' }, ...ready.map((m) => card(m, hooks, urls)));
-  const library = ready.length
-    ? h('section', { class: 'library' }, h('div', { class: 'section-head' }, h('h2', null, 'Your recordings'), h('span', { class: 'count' }, String(ready.length))), grid)
-    : h(
-        'section',
-        { class: 'library' },
-        h('div', { class: 'empty big', id: 'empty' }, h('div', { class: 'empty-art', 'aria-hidden': 'true' }, icon('film', 36)), h('h2', null, 'No recordings yet'), h('p', null, canRecord ? 'Press Record to capture a screen, window or tab. Your recordings will show up here.' : 'Recordings you make on a computer will show up here.')),
-      );
+  const library = h('section', { class: 'library', 'aria-labelledby': 'library-title' },
+    h('div', { class: 'section-head' },
+      h('h2', { id: 'library-title' }, 'Recording library'),
+      !storageError ? h('span', { class: 'count', 'aria-label': `${ready.length} recordings` }, String(ready.length)) : null,
+      ready.length ? h('span', { class: 'library-size' }, formatSize(ready.reduce((sum, m) => sum + m.size, 0)), ' on this device') : null,
+    ),
+    ready.length ? grid : h('div', { class: 'library-empty', id: 'empty' },
+      h('div', { class: 'empty-reel', 'aria-hidden': 'true' }, icon('film', 24)),
+      h('h3', null, storageError ? 'Library unavailable' : 'No recordings yet'),
+      h('p', null, storageError ? 'Allow site storage to open your library.' : canRecord ? 'Your first recording will appear here when you stop and save.' : 'This library shows recordings saved in this browser.'),
+    ),
+  );
 
   root.append(h('section', { class: 'page' }, hero, unsupported, storageNotice, ...recover, library));
 
   const onKey = (e: KeyboardEvent) => {
-    if (document.querySelector('dialog[open]')) return;
+    if (root.inert || document.querySelector('dialog[open]')) return;
     const el = e.target as HTMLElement | null;
     if (isTypingTarget(el?.tagName, !!el?.isContentEditable)) return;
     const a = resolveShortcut('home', { key: e.key, shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey, meta: e.metaKey });
