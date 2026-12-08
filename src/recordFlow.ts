@@ -73,12 +73,16 @@ const endMessages: Partial<Record<EndReason, string>> = {
 /** Runs the whole flow. Resolves with the saved recording id (or undefined when cancelled). */
 export async function runRecordFlow(): Promise<FlowResult> {
   if (active) return {};
+  active = true;
   if (!(await isStorageAvailable())) {
+    active = false;
     toast('Loopcast cannot store recordings in this browser (private mode or storage blocked). Use a normal window to record.', 'error', 9000);
     return {};
   }
-  active = true;
-  const setup = await openSetup(loadPrefs());
+  const setup = await openSetup(loadPrefs()).catch((err: unknown) => {
+    toast(`Could not open recording setup: ${String(err)}`, 'error');
+    return undefined;
+  });
   if (!setup) {
     active = false;
     return {};
@@ -123,7 +127,10 @@ export async function runRecordFlow(): Promise<FlowResult> {
   };
   let resolveDone!: (r: FlowResult) => void;
   const done = new Promise<FlowResult>((r) => (resolveDone = r));
-  const stopNow = (reason?: EndReason, message?: string) => void finishRecording(reason, message).then(resolveDone);
+  const stopNow = (reason?: EndReason, message?: string) => {
+    if (stopping || !session || (session.state !== 'recording' && session.state !== 'paused')) return;
+    void finishRecording(reason, message).then(resolveDone);
+  };
   const onKey = (e: KeyboardEvent) => {
     const el = e.target as HTMLElement | null;
     if (isTypingTarget(el?.tagName, !!el?.isContentEditable)) return;
@@ -168,6 +175,12 @@ export async function runRecordFlow(): Promise<FlowResult> {
         cleanup();
         return {};
       }
+    }
+    if (session.autoStopReason) {
+      await session.cancel();
+      cleanup();
+      toast('Screen sharing ended before recording started.', 'info');
+      return {};
     }
     await session.start();
     document.body.classList.add('is-recording');
