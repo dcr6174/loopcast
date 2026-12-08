@@ -92,7 +92,7 @@ export async function renderHome(root: HTMLElement, hooks: HomeHooks): Promise<(
   const unfinished = list.filter((m) => m.status === 'recording');
   const ready = list.filter((m) => m.status === 'ready');
 
-  const recordBtn = h('button', { class: 'btn primary xl record-btn', type: 'button', id: 'record-btn', disabled: !canRecord || storageError }, icon('record', 26), 'Record');
+  const recordBtn = h('button', { class: 'btn primary xl record-btn', type: 'button', id: 'record-btn', disabled: !canRecord || storageError }, icon('record', 24), 'New recording');
   recordBtn.addEventListener('click', hooks.record);
 
   const unsupported = !canRecord
@@ -108,8 +108,15 @@ export async function renderHome(root: HTMLElement, hooks: HomeHooks): Promise<(
   const hero = h(
     'section',
     { class: 'hero' },
-    h('div', { class: 'hero-copy' }, h('h1', null, 'Record your screen.', h('br'), h('span', { class: 'soft' }, 'Keep it on your device.')), h('p', { class: 'lede' }, 'A private screen recorder. No account, no upload. Everything stays in this browser.')),
-    h('div', { class: 'hero-cta' }, h('div', { class: 'glow', 'aria-hidden': 'true' }), recordBtn, h('p', { class: 'hint kbd-hint' }, canRecord ? h('span', null, 'or press ', h('kbd', null, 'R')) : null)),
+    h('div', { class: 'hero-copy' },
+      h('p', { class: 'studio-eyebrow' }, h('span', { class: 'dot' }), 'YOUR PRIVATE RECORDING STUDIO'),
+      h('h1', null, 'Capture anything.', h('br'), h('span', { class: 'soft' }, 'Share on your terms.')),
+      h('p', { class: 'lede' }, 'Record your screen, voice and camera. Edit, transcribe and export — all on your device.'),
+      h('div', { class: 'studio-actions' }, recordBtn, h('p', { class: 'hint kbd-hint' }, canRecord ? h('span', null, 'Press ', h('kbd', null, 'R'), ' to start') : null))),
+    h('div', { class: 'studio-preview', 'aria-hidden': 'true' },
+      h('div', { class: 'studio-preview-head' }, h('span', { class: 'studio-lights' }, '● ● ●'), h('span', null, 'LOOPCAST STUDIO'), h('span', null, 'LOCAL')),
+      h('div', { class: 'studio-screen' }, h('div', { class: 'studio-screen-mark' }, icon('monitor', 36), h('strong', null, 'Ready to capture'), h('span', null, 'Screen · Window · Tab')), h('div', { class: 'studio-camera' }, icon('camera', 26))),
+      h('div', { class: 'studio-preview-foot' }, h('span', null, '●  STANDBY'), h('span', null, '00:00'), h('span', null, 'HD'))),
   );
 
   const recover = unfinished.map((m) => {
@@ -136,16 +143,34 @@ export async function renderHome(root: HTMLElement, hooks: HomeHooks): Promise<(
     return box;
   });
 
-  const grid = h('ul', { class: 'grid', 'aria-label': 'Your recordings' }, ...ready.map((m) => card(m, hooks, urls)));
-  const library = ready.length
-    ? h('section', { class: 'library' }, h('div', { class: 'section-head' }, h('h2', null, 'Your recordings'), h('span', { class: 'count' }, String(ready.length))), grid)
-    : h(
-        'section',
-        { class: 'library' },
-        h('div', { class: 'empty big', id: 'empty' }, h('div', { class: 'empty-art', 'aria-hidden': 'true' }, icon('film', 36)), h('h2', null, 'No recordings yet'), h('p', null, canRecord ? 'Press Record to capture a screen, window or tab. Your recordings will show up here.' : 'Recordings you make on a computer will show up here.')),
-      );
+  const search = h('input', { class: 'studio-search', type: 'search', placeholder: 'Search recordings…', 'aria-label': 'Search recordings' });
+  const grid = h('ul', { class: 'grid', 'aria-label': 'Your recordings' });
+  const noResults = h('p', { class: 'studio-no-results', role: 'status', hidden: true }, 'No recordings match your search.');
+  const count = h('span', { class: 'count' }, String(ready.length));
+  const items = ready.map((m) => ({ meta: m, element: card(m, hooks, urls) }));
+  grid.append(...items.map((i) => i.element));
+  search.addEventListener('input', () => {
+    const query = search.value.trim().toLocaleLowerCase();
+    let visible = 0;
+    for (const item of items) {
+      item.element.hidden = !item.meta.title.toLocaleLowerCase().includes(query);
+      if (!item.element.hidden) visible++;
+    }
+    count.textContent = String(visible);
+    noResults.hidden = visible !== 0;
+  });
+  const stat = (label: string, value: string) => h('div', { class: 'studio-stat' }, h('span', null, label), h('strong', null, value));
+  const stats = h('section', { class: 'studio-stats', 'aria-label': 'Library overview' },
+    stat('RECORDINGS', String(ready.length)),
+    stat('TOTAL DURATION', formatDuration(ready.reduce((sum, m) => sum + m.duration, 0))),
+    stat('LOCAL VIDEO STORAGE', formatSize(ready.reduce((sum, m) => sum + m.size, 0))),
+    stat('UPLOADS', 'None'));
+  const library = h('section', { class: 'library studio-library' },
+    h('div', { class: 'section-head studio-library-head' }, h('div', { class: 'studio-library-title' }, h('h2', null, 'Your recordings'), count), ready.length ? search : null),
+    ready.length ? grid : h('div', { class: 'empty big', id: 'empty' }, h('div', { class: 'empty-art', 'aria-hidden': 'true' }, icon('film', 36)), h('h2', null, 'Your story starts here'), h('p', null, canRecord ? 'Start a recording and your private library will appear here.' : 'Open Loopcast on a supported desktop browser to record.')),
+    noResults);
 
-  root.append(h('section', { class: 'page' }, hero, unsupported, storageNotice, ...recover, library));
+  root.append(h('section', { class: 'page' }, hero, unsupported, storageNotice, ...recover, stats, library));
 
   const onKey = (e: KeyboardEvent) => {
     if (document.querySelector('dialog[open]')) return;
