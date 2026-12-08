@@ -21,6 +21,7 @@ export interface Meta {
   size: number;
   hasAudio: boolean;
   hasCamera: boolean;
+  screenBytes?: number;
   width: number;
   height: number;
   chunks: number;
@@ -115,6 +116,14 @@ export async function updateMeta(id: string, patch: Partial<Meta>): Promise<Meta
   return next;
 }
 
+export const screenKey = (id: string) => `screen:${id}`;
+
+function clearRecordingChunks(tx: IDBTransaction, id: string): void {
+  for (const key of [id, screenKey(id)]) {
+    tx.objectStore('chunks').delete(IDBKeyRange.bound([key, 0], [key, Number.MAX_SAFE_INTEGER]));
+  }
+}
+
 export async function getBlob(id: string): Promise<Blob | undefined> {
   const db = await openDb();
   const row = await wrap(db.transaction('blobs').objectStore('blobs').get(id) as IDBRequest<{ id: string; blob: Blob } | undefined>);
@@ -122,15 +131,16 @@ export async function getBlob(id: string): Promise<Blob | undefined> {
 }
 
 /** Stores the final file and marks the recording ready, then removes its chunks. */
-export async function finalizeRecording(id: string, blob: Blob, patch: Partial<Meta>): Promise<Meta> {
+export async function finalizeRecording(id: string, blob: Blob, patch: Partial<Meta>, screen?: Blob): Promise<Meta> {
   const db = await openDb();
   const tx = db.transaction(['recordings', 'blobs', 'chunks'], 'readwrite');
   const metas = tx.objectStore('recordings');
   const cur = (await wrap(metas.get(id) as IDBRequest<Meta | undefined>)) as Meta;
-  const next: Meta = { ...cur, ...patch, status: 'ready', size: blob.size, updatedAt: Date.now() };
+  const next: Meta = { ...cur, ...patch, status: 'ready', size: blob.size, screenBytes: screen?.size, updatedAt: Date.now() };
   tx.objectStore('blobs').put({ id, blob });
+  if (screen) tx.objectStore('blobs').put({ id: screenKey(id), blob: screen });
   metas.put(next);
-  tx.objectStore('chunks').delete(IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER]));
+  clearRecordingChunks(tx, id);
   await done(tx);
   return next;
 }
@@ -140,7 +150,8 @@ export async function deleteRecording(id: string): Promise<void> {
   const tx = db.transaction(['recordings', 'blobs', 'chunks'], 'readwrite');
   tx.objectStore('recordings').delete(id);
   tx.objectStore('blobs').delete(id);
-  tx.objectStore('chunks').delete(IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER]));
+  tx.objectStore('blobs').delete(screenKey(id));
+  clearRecordingChunks(tx, id);
   await done(tx);
 }
 
@@ -205,10 +216,11 @@ export function newId(): string {
 }
 
 /** Saves a complete recording (for example a trimmed copy) in one transaction. */
-export async function saveNewRecording(meta: Meta, blob: Blob): Promise<void> {
+export async function saveNewRecording(meta: Meta, blob: Blob, screen?: Blob): Promise<void> {
   const db = await openDb();
   const tx = db.transaction(['recordings', 'blobs'], 'readwrite');
-  tx.objectStore('recordings').put({ ...meta, status: 'ready', size: blob.size });
+  tx.objectStore('recordings').put({ ...meta, status: 'ready', size: blob.size, screenBytes: screen?.size });
   tx.objectStore('blobs').put({ id: meta.id, blob });
+  if (screen) tx.objectStore('blobs').put({ id: screenKey(meta.id), blob: screen });
   await done(tx);
 }

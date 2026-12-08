@@ -1,9 +1,10 @@
 // Player page: playback, rename, delete, download, trim, transcript and captions.
 import { chooseMime } from '../capture';
-import { deleteRecording, getBlob, getMeta, saveNewRecording, updateMeta, type Meta } from '../db';
+import { deleteRecording, getBlob, getMeta, saveNewRecording, screenKey, updateMeta, type Meta } from '../db';
 import { clear, confirmDialog, h, openModal, toast, announce } from '../dom';
 import { icon } from '../icons';
 import { formatDuration, formatPrecise, formatSize } from '../lib/format';
+import { normalizeCues, trimCues } from '../lib/subtitles';
 import { activeSegmentIndex } from '../lib/search';
 import { isTypingTarget, resolveShortcut, SPEEDS, stepSpeed } from '../lib/shortcuts';
 import { clampRange, isFullRange, moveEnd, moveStart, rangeLength, snap, timeToPercent, xToTime, type Range } from '../lib/trim';
@@ -13,7 +14,7 @@ import { downloadMenu } from './downloadMenu';
 import { createTranscriptPanel } from './transcriptPanel';
 import { showShortcuts } from './shortcutsDialog';
 
-export async function renderPlayer(root: HTMLElement, id: string, goHome: () => void): Promise<() => void> {
+export async function renderPlayer(root: HTMLElement, id: string, goHome: () => void, autoCaptions = false): Promise<() => void> {
   clear(root);
   const meta = await getMeta(id);
   const blob = meta && meta.status === 'ready' ? await getBlob(id) : undefined;
@@ -235,11 +236,13 @@ export async function renderPlayer(root: HTMLElement, id: string, goHome: () => 
 
   // ---- Captions -------------------------------------------------------------------------
   let captionsOn = loadPrefs().captions;
+  const nativeCaptions = typeof VTTCue === 'function' ? video.addTextTrack('captions', 'English', 'en') : undefined;
+  let loadedTranscript: typeof meta.transcript;
   const paintCaption = () => {
     const segs = meta.transcript?.segments;
     const idx = segs ? activeSegmentIndex(segs, video.currentTime) : -1;
     if (tpanel) tpanel.setActive(idx);
-    const show = captionsOn && !!segs && idx >= 0;
+    const show = !nativeCaptions && captionsOn && !!segs && idx >= 0;
     caption.hidden = !show;
     if (show) {
       const text = segs![idx].text;
@@ -248,12 +251,31 @@ export async function renderPlayer(root: HTMLElement, id: string, goHome: () => 
   };
   const paintCC = () => {
     const has = !!meta.transcript?.segments.length;
-    ccBtn.disabled = !has;
+    if (nativeCaptions) {
+      if (loadedTranscript !== meta.transcript) {
+        nativeCaptions.mode = 'hidden';
+        for (const cue of Array.from(nativeCaptions.cues ?? [])) nativeCaptions.removeCue(cue);
+        for (const s of normalizeCues(meta.transcript?.segments ?? [])) {
+          nativeCaptions.addCue(new VTTCue(s.start, s.end, s.text.replace(/&/g, '&amp;').replace(/</g, '&lt;')));
+        }
+        loadedTranscript = meta.transcript;
+      }
+      nativeCaptions.mode = captionsOn && has ? 'showing' : 'disabled';
+    }
+    ccBtn.disabled = !has && !meta.hasAudio;
     ccBtn.setAttribute('aria-pressed', String(has && captionsOn));
-    ccBtn.title = has ? 'Captions (C)' : 'Transcribe this recording to use captions';
+    ccBtn.title = has ? 'Captions (C)' : meta.hasAudio ? 'Set up English subtitles' : 'No audio in this recording';
   };
   const toggleCaptions = () => {
-    if (!meta.transcript?.segments.length) return;
+    if (!meta.transcript?.segments.length) {
+      if (!meta.hasAudio) return;
+      showTab('transcript');
+      captionsOn = true;
+      const control = tpanel.el.querySelector<HTMLElement>('#transcribe-btn, #transcribe-cancel, #redo-btn');
+      control?.focus();
+      control?.scrollIntoView({ block: 'nearest' });
+      return;
+    }
     captionsOn = !captionsOn;
     const p = loadPrefs();
     p.captions = captionsOn;
@@ -276,6 +298,7 @@ export async function renderPlayer(root: HTMLElement, id: string, goHome: () => 
     },
   });
   paintCC();
+  if (autoCaptions && meta.hasAudio && !meta.transcript) void tpanel.generate();
 
   // Trim panel
   const startOut = h('output', { class: 'tval', id: 'trim-start' });
@@ -337,24 +360,30 @@ export async function renderPlayer(root: HTMLElement, id: string, goHome: () => 
     trimMsg.textContent = 'Re-encoding the selected part. Keep this tab open.';
     try {
       const mime = chooseMime()?.mime ?? meta.mime;
-      const out = await reencodeRange(blob, {
+      const clean = meta.screenBytes ? await getBlob(screenKey(meta.id)) : undefined;
+      if (meta.screenBytes && !clean) throw new Error('The camera-free version is missing from storage.');
+      const signal = encodeAbort.signal;
+      const encode = (source: Blob, pass: number) => reencodeRange(source, {
         start: range.start,
         end: range.end,
         mime,
         video: true,
         hasAudio: meta.hasAudio,
         sourceMime: meta.mime,
-        signal: encodeAbort.signal,
+        signal,
         onProgress: (f) => {
+          f = (pass + f) / (clean ? 2 : 1);
           bar.style.transform = `scaleX(${Math.max(0.02, f)})`;
           progress.setAttribute('aria-valuenow', String(Math.round(f * 100)));
         },
       });
+      const out = await encode(blob, 0);
+      const cleanOut = clean ? await encode(clean, 1) : undefined;
       const newId = crypto.randomUUID();
       const now = Date.now();
       const thumb = await makeThumb(out, mime);
-      const copy: Meta = { ...meta, id: newId, title: `${meta.title} (trimmed)`, createdAt: now, updatedAt: now, mime, duration: Math.round(rangeLength(range) * 10) / 10, size: out.size, thumb, transcript: undefined, status: 'ready', chunks: 0 };
-      await saveNewRecording(copy, out);
+      const copy: Meta = { ...meta, id: newId, title: `${meta.title} (trimmed)`, createdAt: now, updatedAt: now, mime, duration: Math.round(rangeLength(range) * 10) / 10, size: out.size, thumb, transcript: meta.transcript ? { ...meta.transcript, segments: trimCues(meta.transcript.segments, range.start, range.end) } : undefined, status: 'ready', chunks: 0 };
+      await saveNewRecording(copy, out, cleanOut);
       trimMsg.replaceChildren('Saved a trimmed copy to your library. ', h('a', { href: `#/r/${newId}`, id: 'open-copy' }, 'Open the copy'));
       toast('Trimmed copy saved.');
     } catch (err) {

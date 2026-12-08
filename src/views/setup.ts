@@ -5,6 +5,7 @@ import { DevicePreview, describeMediaError, getCamera, getMic, listDevices, stop
 import { icon } from '../icons';
 import { bubbleRect, dragToPos, QUALITIES, type BubbleConfig, type BubbleShape, type BubbleSize, type Corner, type QualityId } from '../lib/layout';
 import { savePrefs, type Prefs } from '../prefs';
+import { syncControl } from './syncControl';
 import { pipSupported } from '../recordingBar';
 
 export interface SetupResult {
@@ -136,7 +137,8 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
       const r = bubbleRect(prefs.bubble, { w, h: hh });
       bubbleVideo.style.width = `${r.w}px`;
       bubbleVideo.style.height = `${r.h}px`;
-      bubbleVideo.style.transform = `translate(${r.x}px, ${r.y}px)`;
+      bubbleVideo.style.left = `${r.x}px`;
+      bubbleVideo.style.top = `${r.y}px`;
       bubbleVideo.style.borderRadius = prefs.bubble.shape === 'circle' ? '50%' : `${Math.round(r.h * 0.18)}px`;
       bubbleVideo.style.setProperty('--mirror', prefs.bubble.mirror ? '-1' : '1');
     };
@@ -177,7 +179,7 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
       e.preventDefault();
       const s = stage.getBoundingClientRect();
       const cur = bubbleRect(prefs.bubble, { w: s.width, h: s.height });
-      const pos = dragToPos({ x: (cur.x + cur.w / 2) / 1 + m[0] * s.width, y: cur.y + cur.h / 2 + m[1] * s.height }, { w: s.width, h: s.height }, prefs.bubble);
+      const pos = dragToPos({ x: cur.x + cur.w / 2 + m[0] * s.width, y: cur.y + cur.h / 2 + m[1] * s.height }, { w: s.width, h: s.height }, prefs.bubble);
       setBubble({ corner: 'custom', pos });
     });
 
@@ -199,7 +201,7 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
       h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Shape'), segmented<BubbleShape>('bshape', 'Bubble shape', [{ value: 'circle', label: 'Circle' }, { value: 'rounded', label: 'Rounded' }], prefs.bubble.shape, (v) => setBubble({ shape: v }))),
       h('label', { class: 'field inline', for: 'opt-mirror' }, h('span', { class: 'field-label' }, 'Mirror'), mirrorInput),
     );
-    camDetail.append(camSelectHolder, stage, h('p', { class: 'hint' }, 'Drag the bubble anywhere. It is baked into the recording.'), bubbleControls);
+    camDetail.append(camSelectHolder, stage, h('p', { class: 'hint' }, 'Drag the bubble into position. You can download this recording with or without the camera.'), bubbleControls);
 
     const camRow = switchRow({ id: 'opt-cam', iconName: 'camera', title: 'Camera', desc: 'Show yourself in a bubble', checked: false, onChange: (v) => void setDevice('camera', v) });
 
@@ -277,11 +279,12 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
       ? switchRow({ id: 'opt-pip', iconName: 'popout', title: 'Floating control bar', desc: 'Pops out above other windows when allowed', checked: prefs.floatingBar, onChange: (v) => (prefs.floatingBar = v) })
       : undefined;
 
+    const captions = switchRow({ id: 'opt-subtitles', iconName: 'captions', title: 'English subtitles', desc: 'Generate after saving. Downloads a speech model on first use.', checked: prefs.autoCaptions, onChange: (v) => (prefs.autoCaptions = v) });
     const more = h(
       'details',
       { class: 'more' },
       h('summary', null, h('span', null, 'More options'), icon('chevron', 18)),
-      h('div', { class: 'more-body' }, fps60.row, countdown.row, floating?.row),
+      h('div', { class: 'more-body' }, fps60.row, countdown.row, floating?.row, syncControl(prefs.syncMs, ms => { prefs.syncMs = ms; })),
     );
 
     const cancel = h('button', { class: 'btn ghost', type: 'button' }, 'Cancel');
@@ -289,14 +292,13 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
     const body = h(
       'div',
       { class: 'modal-body setup' },
-      h('div', { class: 'row static' }, h('span', { class: 'row-icon' }, icon('monitor', 20)), h('span', { class: 'row-text' }, h('span', { class: 'row-title' }, 'Screen, window or tab'), h('span', { class: 'row-desc' }, 'Your browser asks what to share when you start'))),
-      sysRow.row,
-      micRow.row,
-      micDetail,
-      camRow.row,
-      camDetail,
-      h('div', { class: 'field block' }, h('span', { class: 'field-label' }, 'Quality'), quality, qualityHint),
-      more,
+      h('section', { class: 'capture-inputs' },
+        h('h3', null, 'Capture sources'),
+        h('div', { class: 'capture-screen' }, icon('monitor', 24), h('div', null, h('strong', null, 'Screen, window or tab'), h('small', null, 'Choose what to share in the browser picker.'))),
+        sysRow.row, micRow.row, micDetail, camRow.row, camDetail),
+      h('section', { class: 'capture-format' }, h('h3', null, 'Recording settings'),
+        h('div', { class: 'field block' }, h('span', { class: 'field-label' }, 'Video quality'), quality, qualityHint),
+        captions.row, more),
       notice,
       h('div', { class: 'modal-actions sticky' }, cancel, start),
     );

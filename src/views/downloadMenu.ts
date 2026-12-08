@@ -1,6 +1,6 @@
 // "Download" button + menu, used on library cards and on the player page.
 import { chooseMime } from '../capture';
-import { getBlob, type Meta } from '../db';
+import { getBlob, screenKey, type Meta } from '../db';
 import { download, h, toast } from '../dom';
 import { icon } from '../icons';
 import { buildDownloadItems, groupItems, type DownloadItem } from '../lib/downloads';
@@ -26,6 +26,8 @@ function contextFor(meta: Meta, trim?: Range) {
   return {
     duration: meta.duration,
     size: meta.size,
+    hasCamera: meta.hasCamera,
+    screenBytes: meta.screenBytes,
     mime: meta.mime,
     hasAudio: meta.hasAudio,
     hasTranscript: !!tr?.length,
@@ -39,18 +41,28 @@ function contextFor(meta: Meta, trim?: Range) {
 
 async function runItem(item: DownloadItem, meta: Meta, trim?: Range): Promise<void> {
   const base = safeFileName(meta.title);
-  const blobOrThrow = async () => {
-    const b = await getBlob(meta.id);
+  const blobOrThrow = async (screen = false) => {
+    const b = await getBlob(screen ? screenKey(meta.id) : meta.id);
     if (!b) throw new Error('The recording file is missing from this browser.');
     return b;
   };
   const progress = (label: string) => (f: number) => toast(`${label} ${Math.round(f * 100)}%. Keep this tab open.`, 'info', 60_000);
   const segs = meta.transcript?.segments ?? [];
   switch (item.kind) {
+    case 'video-screen':
     case 'video-original':
-      download(await blobOrThrow(), `${base}.${item.ext}`);
+      download(await blobOrThrow(item.kind === 'video-screen'), `${base}${item.kind === 'video-screen' ? ' (without camera)' : ''}.${item.ext}`);
       toast('Download started.');
       return;
+    case 'video-screen-captioned':
+    case 'video-captioned': {
+      const screen = item.kind === 'video-screen-captioned';
+      const source = await blobOrThrow(screen);
+      const out = await reencodeRange(source, { start: 0, end: meta.duration, mime: meta.mime, sourceMime: meta.mime, video: true, hasAudio: meta.hasAudio, captions: segs, onProgress: progress('Adding subtitles') });
+      download(out, `${base} (${screen ? 'without camera, ' : ''}subtitled).${item.ext}`);
+      toast('Subtitled video downloaded.');
+      return;
+    }
     case 'video-convert': {
       const blob = await blobOrThrow();
       const target = pickMime(canType, item.ext === 'mp4' ? [{ mime: 'video/mp4;codecs=avc1', ext: 'mp4', label: 'MP4' }, { mime: 'video/mp4', ext: 'mp4', label: 'MP4' }] : [{ mime: 'video/webm;codecs=vp9,opus', ext: 'webm', label: 'WebM' }, { mime: 'video/webm', ext: 'webm', label: 'WebM' }]);

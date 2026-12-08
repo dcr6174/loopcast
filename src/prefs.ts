@@ -4,6 +4,7 @@ import { DEFAULT_BUBBLE } from './lib/layout';
 export interface Prefs {
   quality: QualityId;
   fps60: boolean;
+  syncMs: number;
   countdown: boolean;
   systemAudio: boolean;
   mic: boolean;
@@ -13,12 +14,14 @@ export interface Prefs {
   bubble: BubbleConfig;
   floatingBar: boolean;
   captions: boolean;
+  autoCaptions: boolean;
   transcribeModel: 'tiny' | 'base';
 }
 
 export const DEFAULT_PREFS: Prefs = {
   quality: 'smooth',
   fps60: false,
+  syncMs: 0,
   countdown: true,
   systemAudio: true,
   mic: false,
@@ -28,6 +31,7 @@ export const DEFAULT_PREFS: Prefs = {
   bubble: DEFAULT_BUBBLE,
   floatingBar: true,
   captions: true,
+  autoCaptions: false,
   transcribeModel: 'tiny',
 };
 

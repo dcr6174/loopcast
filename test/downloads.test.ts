@@ -48,8 +48,15 @@ describe('buildDownloadItems', () => {
     const t = buildDownloadItems({ ...base, trimSeconds: 30 }).find((i) => i.kind === 'trimmed');
     expect(t?.size).toBe(3_000_000);
   });
+  it('offers both stored camera variants and their subtitled exports', () => {
+    const items = buildDownloadItems({ ...base, hasCamera: true, screenBytes: 1000, hasTranscript: true });
+    expect(items[0].label).toBe('With camera bubble');
+    expect(items.find(i => i.kind === 'video-screen')?.size).toBe(1000);
+    expect(items.some(i => i.kind === 'video-screen-captioned')).toBe(true);
+    expect(buildDownloadItems({ ...base, hasCamera: true }).some(i => i.kind === 'video-screen')).toBe(false);
+  });
   it('groups in order', () => {
     const g = groupItems(buildDownloadItems({ ...base, hasTranscript: true, trimSeconds: 10 }));
-    expect(g.map((x) => x.group)).toEqual(['Video', 'Audio only', 'Transcript', 'Trim']);
+    expect(g.map((x) => x.group)).toEqual(['Video', 'Subtitled video', 'Audio only', 'Transcript', 'Trim']);
   });
 });
