@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatTimestamp, normalizeCues, shortStamp, toSRT, toTXT, toVTT, type Segment } from '../src/lib/subtitles';
+import { formatTimestamp, normalizeCues, shortStamp, toSRT, toTXT, toVTT, trimCues, type Segment } from '../src/lib/subtitles';
 
 const segs: Segment[] = [
   { start: 0, end: 2.5, text: 'Hello there.' },
@@ -22,6 +22,13 @@ describe('timestamps', () => {
 });
 
 describe('exports', () => {
+  it('clips cues across both trim boundaries and moves them onto the copy timeline', () => {
+    expect(trimCues(segs, 1, 3)).toEqual([
+      { start: 0, end: 1.5, text: segs[0].text },
+      { start: 1.5, end: 2, text: segs[1].text },
+    ]);
+    expect(trimCues(segs, 4, 10)).toEqual([]);
+  });
   it('writes SRT with numbered cues', () => {
     const srt = toSRT(segs);
     expect(srt.startsWith('1\n00:00:00,000 --> 00:00:02,500\nHello there.\n\n2\n')).toBe(true);

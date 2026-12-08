@@ -1,73 +1,77 @@
 import { deleteEverything, listRecordings, storageEstimate } from '../db';
 import { withOwnership } from '../ownership';
-import { confirmDialog, h, openModal, toast } from '../dom';
-import { icon } from '../icons';
+import { confirmDialog, h, toast } from '../dom';
+import { icon, type IconName } from '../icons';
 import { formatSize } from '../lib/format';
-import { QUALITIES, type QualityId } from '../lib/layout';
+import { QUALITIES } from '../lib/layout';
 import { clearPrefs, loadPrefs, savePrefs } from '../prefs';
+import { syncControl } from './syncControl';
 import { pipSupported } from '../recordingBar';
 import { showShortcuts } from './shortcutsDialog';
 
-export const PRIVACY_POINTS = [
-  'Everything stays in this browser. Recordings, thumbnails and transcripts are saved in IndexedDB on your device.',
-  'Nothing is uploaded. There is no account, no analytics, no cookies and no web fonts.',
-  'The only network request Loopcast ever makes is the one-time download of the speech model from Hugging Face, and only if you choose Transcribe. After that it runs on your device.',
-];
+const sections = [
+  { id: 'recording', title: 'Recording', glyph: 'record' },
+  { id: 'storage', title: 'Storage', glyph: 'film' },
+  { id: 'privacy', title: 'Privacy', glyph: 'lock' },
+] as const;
 
-export function openSettings(onChange: () => void): void {
+function defaults(): HTMLElement {
   const prefs = loadPrefs();
-  const save = () => savePrefs(prefs);
-
-  const sw = (id: string, title: string, desc: string, checked: boolean, on: (v: boolean) => void) => {
-    const input = h('input', { type: 'checkbox', role: 'switch', class: 'switch', id, checked });
-    input.addEventListener('change', () => {
-      on(input.checked);
-      save();
-    });
-    return h('label', { class: 'row', for: id }, h('span', { class: 'row-text' }, h('span', { class: 'row-title' }, title), h('span', { class: 'row-desc' }, desc)), input);
-  };
-
-  const qSeg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Default quality' });
+  const quality = h('fieldset', { class: 'quality-tiles' }, h('legend', null, 'Capture quality'));
   for (const q of QUALITIES) {
-    const input = h('input', { type: 'radio', name: 'sq', id: `sq-${q.id}`, value: q.id, checked: prefs.quality === q.id });
-    input.addEventListener('change', () => {
-      prefs.quality = q.id as QualityId;
-      save();
-    });
-    qSeg.append(input, h('label', { for: `sq-${q.id}`, title: q.hint }, q.label));
+    const radio = h('input', { type: 'radio', name: 'default-quality', value: q.id, checked: prefs.quality === q.id });
+    radio.onchange = () => { prefs.quality = q.id; savePrefs(prefs); };
+    quality.append(h('label', null, radio, h('span', null, h('strong', null, q.label), h('small', null, q.height ? `Up to ${q.height}p` : 'Native size'))));
   }
+  const setting = (id: string, key: 'fps60' | 'systemAudio' | 'countdown' | 'floatingBar' | 'autoCaptions', title: string, detail: string) => {
+    const input = h('input', { class: 'switch', id, type: 'checkbox', role: 'switch', checked: prefs[key] });
+    input.onchange = () => { prefs[key] = input.checked; savePrefs(prefs); };
+    return h('label', { class: 'settings-row' }, h('span', null, h('strong', null, title), h('small', null, detail)), input);
+  };
+  return h('section', { class: 'settings-card' }, h('h2', null, 'Recording defaults'),
+    h('p', { class: 'settings-desc' }, 'Choose how each new recording starts.'), quality,
+    syncControl(prefs.syncMs, ms => { prefs.syncMs = ms; savePrefs(prefs); }),
+    setting('s-60', 'fps60', '60 frames per second', 'Capture faster movement in larger files.'),
+    setting('s-sys', 'systemAudio', 'Computer sound', 'Include shared audio when the browser offers it.'),
+    setting('s-count', 'countdown', 'Countdown', 'Count down three seconds before capture.'),
+    setting('s-captions', 'autoCaptions', 'Automatic English subtitles', 'Generate subtitles on this device after saving. The speech model downloads on first use.'),
+    pipSupported() ? setting('s-pip', 'floatingBar', 'Floating controls', 'Keep the recording controls above other windows when supported.') : null);
+}
 
-  const usage = h('p', { class: 'hint', id: 'usage' }, 'Checking…');
+function storage(onClear: () => void): HTMLElement {
+  const summary = h('p', { class: 'storage-stat', id: 'usage', role: 'status' }, 'Checking storage…');
+  const quota = h('p', { class: 'settings-desc' });
   void Promise.all([listRecordings(), storageEstimate()]).then(([list, est]) => {
-    const total = list.reduce((n, r) => n + r.size, 0);
-    usage.textContent = `${list.length} ${list.length === 1 ? 'recording' : 'recordings'} · ${formatSize(total)}${est ? ` · browser reports ${formatSize(est.usage)} used of ${formatSize(est.quota)} available` : ''}`;
-  });
+    const size = list.reduce((sum, m) => sum + m.size + (m.screenBytes ?? 0), 0);
+    summary.textContent = `${formatSize(size)} · ${list.length} recording${list.length === 1 ? '' : 's'}`;
+    quota.textContent = est ? `Site data uses ${formatSize(est.usage)} of the browser’s estimated ${formatSize(est.quota)} quota.` : 'Your browser manages the space available for recordings.';
+  }).catch(() => { summary.textContent = 'Storage information is unavailable.'; });
+  const wipe = h('button', { class: 'btn danger', type: 'button', id: 'delete-all' }, icon('trash', 16), 'Delete everything');
+  wipe.onclick = async () => {
+    if (!await confirmDialog({ title: 'Delete everything?', message: 'This permanently erases recordings, transcripts and preferences in this browser.', confirm: 'Delete everything', danger: true })) return;
+    try { await withOwnership(deleteEverything); clearPrefs(); toast('Local recordings and preferences deleted.'); onClear(); }
+    catch (err) { toast((err as Error).message || 'Could not clear local storage.', 'error'); }
+  };
+  return h('section', { class: 'settings-card' }, h('h2', null, 'Local storage'), summary, quota,
+    h('div', { class: 'storage-clear' }, h('h3', null, 'Clear this studio'), h('p', null, 'Download any clips you want to keep before clearing your library.'), wipe));
+}
 
-  const wipe = h('button', { class: 'btn danger', type: 'button', id: 'delete-all' }, icon('trash', 18), 'Delete everything');
-  const body = h(
-    'div',
-    { class: 'modal-body' },
-    h('section', { class: 'sec' }, h('h3', null, h('span', { class: 'lockbadge' }, icon('lock', 16)), 'Your privacy'), h('ul', { class: 'points' }, ...PRIVACY_POINTS.map((p) => h('li', null, p)))),
-    h('section', { class: 'sec' }, h('h3', null, 'Recording defaults'), h('div', { class: 'field block' }, h('span', { class: 'field-label' }, 'Quality'), qSeg),
-      sw('s-60', '60 frames per second', 'Smoother motion, bigger files', prefs.fps60, (v) => (prefs.fps60 = v)),
-      sw('s-count', '3-2-1 countdown', 'A moment to get ready', prefs.countdown, (v) => (prefs.countdown = v)),
-      sw('s-sys', 'Computer sound', 'Include tab or system audio when available', prefs.systemAudio, (v) => (prefs.systemAudio = v)),
-      pipSupported() ? sw('s-pip', 'Floating control bar', 'Pops out above other windows when allowed', prefs.floatingBar, (v) => (prefs.floatingBar = v)) : null),
-    h('section', { class: 'sec' }, h('h3', null, 'Storage'), usage, h('p', { class: 'hint' }, 'Deleting removes recordings, transcripts and settings from this browser. It cannot be undone.'), wipe),
-    h('section', { class: 'sec row-links' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => showShortcuts() }, icon('keyboard', 18), 'Keyboard shortcuts'), h('a', { class: 'btn ghost', href: 'https://github.com/dcr6174/loopcast', target: '_blank', rel: 'noopener' }, 'Source on GitHub')),
-  );
-  const m = openModal({ title: 'Settings and privacy', body, className: 'settings' });
-  wipe.addEventListener('click', async () => {
-    const ok = await confirmDialog({ title: 'Delete everything?', message: 'All recordings, transcripts and settings in this browser will be erased. This cannot be undone.', confirm: 'Delete everything', danger: true });
-    if (!ok) return;
-    try {
-      await withOwnership(deleteEverything);
-      clearPrefs();
-      toast('Everything was deleted.');
-      m.close();
-      onChange();
-    } catch (err) {
-      toast(`Could not delete: ${(err as Error).message}`, 'error');
-    }
-  });
+function privacy(): HTMLElement {
+  const item = (glyph: IconName, title: string, body: string) => h('div', { class: 'privacy-item' }, icon(glyph, 21), h('div', null, h('h3', null, title), h('p', null, body)));
+  return h('section', { class: 'settings-card' }, h('h2', null, 'Privacy'),
+    item('lock', 'Stored in this browser', 'Recordings, thumbnails, ink and transcripts stay in this browser profile. Download a copy to use it elsewhere.'),
+    item('mic', 'You control the inputs', 'The microphone and camera start off each session. You choose the screen, window or tab to share.'),
+    item('captions', 'On-device subtitles', 'When you generate subtitles, Loopcast downloads an English speech model from Hugging Face. Your audio is processed locally.'),
+    h('a', { class: 'plink', href: 'https://github.com/dcr6174/loopcast', target: '_blank', rel: 'noopener' }, 'View source on GitHub'));
+}
+
+export function renderSettings(root: HTMLElement, section: string, back: string): void {
+  const active = sections.find(s => s.id === section) ?? sections[0];
+  const nav = h('nav', { class: 'settings-nav', 'aria-label': 'Settings sections' },
+    ...sections.map(s => h('a', { href: `#/settings/${s.id}`, 'aria-current': s === active ? 'page' : undefined }, icon(s.glyph, 18), s.title)),
+    h('button', { type: 'button', onclick: () => showShortcuts() }, icon('keyboard', 18), 'Shortcuts'));
+  root.replaceChildren(h('div', { class: 'settings-page page' },
+    h('a', { class: 'settings-back', href: back }, icon('back', 16), back.startsWith('#/r/') ? 'Back to recording' : 'Back to studio'),
+    h('h1', null, 'Studio settings'),
+    h('div', { class: 'settings-layout' }, nav, active.id === 'privacy' ? privacy() : active.id === 'storage' ? storage(() => { location.hash = '#/'; }) : defaults())));
 }

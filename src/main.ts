@@ -4,14 +4,19 @@ import { icon } from './icons';
 import { runRecordFlow, isRecordingActive } from './recordFlow';
 import { renderHome } from './views/home';
 import { renderPlayer } from './views/player';
-import { openSettings } from './views/settings';
+import { renderSettings } from './views/settings';
 import { showShortcuts } from './views/shortcutsDialog';
 
 const main = $('#main');
 let teardown: (() => void) | undefined;
 let renderToken = 0;
 
-function route(): { name: 'home' } | { name: 'player'; id: string } {
+let settingsBack = '#/';
+let subtitleRecording: string | undefined;
+
+function route(): { name: 'home' } | { name: 'settings'; section: string } | { name: 'player'; id: string } {
+  const settings = location.hash.match(/^#\/settings(?:\/(\w+))?$/);
+  if (settings) return { name: 'settings', section: settings[1] || 'recording' };
   const m = location.hash.match(/^#\/r\/([\w-]+)/);
   return m ? { name: 'player', id: m[1] } : { name: 'home' };
 }
@@ -30,20 +35,29 @@ async function render(): Promise<void> {
     record: async () => {
       if (isRecordingActive()) return;
       const res = await runRecordFlow();
-      if (res.id) go(`#/r/${res.id}`);
+      if (res.id) {
+        if (res.autoCaptions) subtitleRecording = res.id;
+        go(`#/r/${res.id}`);
+      }
       else if (route().name === 'home') void render();
     },
     open: (id: string) => go(id ? `#/r/${id}` : '#/'),
   };
-  let td: () => void;
-  if (r.name === 'player') td = await renderPlayer(main, r.id, () => go('#/'));
+  let td: (() => void) | undefined;
+  if (r.name !== 'settings') settingsBack = r.name === 'player' ? `#/r/${r.id}` : '#/';
+  if (r.name === 'player') {
+    const generate = subtitleRecording === r.id;
+    subtitleRecording = undefined;
+    td = await renderPlayer(main, r.id, () => go('#/'), generate);
+  }
+  else if (r.name === 'settings') renderSettings(main, r.section, settingsBack);
   else td = await renderHome(main, hooks);
   if (token !== renderToken) {
-    td();
+    td?.();
     return;
   }
   teardown = td;
-  document.title = r.name === 'player' ? 'Recording - Loopcast' : 'Loopcast: private screen recorder';
+  document.title = r.name === 'player' ? 'Recording - Loopcast' : r.name === 'settings' ? 'Studio settings - Loopcast' : 'Loopcast: private screen recorder';
   main.focus({ preventScroll: true });
   window.scrollTo(0, 0);
 }
@@ -53,16 +67,9 @@ window.addEventListener('hashchange', () => {
   void render();
 });
 
-const settingsBtn = h('button', { class: 'icon-btn', type: 'button', id: 'settings-btn', 'aria-label': 'Settings and privacy' }, icon('settings', 20));
-settingsBtn.addEventListener('click', () => openSettings(() => void render()));
+const settingsBtn = h('a', { class: 'icon-btn', href: '#/settings/recording', id: 'settings-btn', 'aria-label': 'Settings and privacy' }, icon('settings', 20));
 const helpBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Keyboard shortcuts' }, icon('keyboard', 20));
 helpBtn.addEventListener('click', () => showShortcuts());
 $('#top-actions').append(helpBtn, settingsBtn);
-for (const id of ['#privacy-link', '#privacy-link-2']) {
-  $(id).addEventListener('click', (e) => {
-    e.preventDefault();
-    openSettings(() => void render());
-  });
-}
 
 void render();

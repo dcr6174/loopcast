@@ -93,7 +93,8 @@ export const BUBBLE_MARGIN = 0.03; // fraction of the canvas height
 
 /** Bubble rectangle in canvas pixels. Circle is a square (the caller clips); rounded is 4:3. */
 export function bubbleRect(cfg: BubbleConfig, canvas: Size): Rect {
-  const d = Math.round(canvas.h * BUBBLE_FRACTION[cfg.size]);
+  const aspect = cfg.shape === 'circle' ? 1 : 4 / 3;
+  const d = Math.min(Math.round(canvas.h * BUBBLE_FRACTION[cfg.size]), Math.floor(canvas.w / aspect));
   const w = cfg.shape === 'circle' ? d : Math.round(d * (4 / 3));
   const h = d;
   const m = Math.round(canvas.h * BUBBLE_MARGIN);
