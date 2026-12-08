@@ -31,7 +31,7 @@ function contextFor(meta: Meta, trim?: Range) {
     mime: meta.mime,
     hasAudio: meta.hasAudio,
     hasTranscript: !!tr?.length,
-    transcriptBytes: tr ? { srt: toSRT(tr).length, vtt: toVTT(tr).length, txt: toTXT(tr).length } : undefined,
+    transcriptBytes: tr ? { srt: new Blob([toSRT(tr)]).size, vtt: new Blob([toVTT(tr)]).size, txt: new Blob([toTXT(tr)]).size } : undefined,
     trimSeconds: trim ? trim.end - trim.start : undefined,
     canMp4: canType('video/mp4;codecs=avc1') || canType('video/mp4'),
     canWebm: canType('video/webm;codecs=vp9,opus') || canType('video/webm'),
@@ -121,7 +121,10 @@ export function downloadMenu(opts: MenuOptions): HTMLElement {
     document.removeEventListener('pointerdown', onOutside, true);
     document.removeEventListener('keydown', onKey, true);
     window.removeEventListener('resize', close);
-    window.removeEventListener('scroll', close, true);
+    window.removeEventListener('scroll', onScroll, true);
+  };
+  const onScroll = (event: Event) => {
+    if (event.target === document || (event.target instanceof Element && event.target.contains(btn))) close();
   };
   const onOutside = (e: Event) => {
     if (menu && !menu.contains(e.target as Node) && !btn.contains(e.target as Node)) close();
@@ -191,8 +194,8 @@ export function downloadMenu(opts: MenuOptions): HTMLElement {
     document.addEventListener('pointerdown', onOutside, true);
     document.addEventListener('keydown', onKey, true);
     window.addEventListener('resize', close);
-    window.addEventListener('scroll', close, true);
-    menu.querySelector<HTMLButtonElement>('button[role="menuitem"]')?.focus();
+    window.addEventListener('scroll', onScroll, true);
+    menu.querySelector<HTMLButtonElement>('button[role="menuitem"]')?.focus({ preventScroll: true });
   };
 
   btn.addEventListener('click', () => (menu ? close() : open()));

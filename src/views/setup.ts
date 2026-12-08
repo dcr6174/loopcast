@@ -5,6 +5,7 @@ import { DevicePreview, describeMediaError, getCamera, getMic, listDevices, stop
 import { icon } from '../icons';
 import { bubbleRect, dragToPos, QUALITIES, type BubbleConfig, type BubbleShape, type BubbleSize, type Corner, type QualityId } from '../lib/layout';
 import { savePrefs, type Prefs } from '../prefs';
+import { captionLanguageControl } from './captionControls';
 import { syncControl } from './syncControl';
 import { pipSupported } from '../recordingBar';
 
@@ -279,7 +280,7 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
       ? switchRow({ id: 'opt-pip', iconName: 'popout', title: 'Floating control bar', desc: 'Pops out above other windows when allowed', checked: prefs.floatingBar, onChange: (v) => (prefs.floatingBar = v) })
       : undefined;
 
-    const captions = switchRow({ id: 'opt-subtitles', iconName: 'captions', title: 'English subtitles', desc: 'Generate after saving. Downloads a speech model on first use.', checked: prefs.autoCaptions, onChange: (v) => (prefs.autoCaptions = v) });
+    const captions = switchRow({ id: 'opt-subtitles', iconName: 'captions', title: 'Automatic subtitles', desc: 'Generate after saving. Downloads a speech model on first use.', checked: prefs.autoCaptions, onChange: (v) => (prefs.autoCaptions = v) });
     const more = h(
       'details',
       { class: 'more' },
@@ -298,7 +299,7 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
         sysRow.row, micRow.row, micDetail, camRow.row, camDetail),
       h('section', { class: 'capture-format' }, h('h3', null, 'Recording settings'),
         h('div', { class: 'field block' }, h('span', { class: 'field-label' }, 'Video quality'), quality, qualityHint),
-        captions.row, more),
+        captions.row, captionLanguageControl(prefs.captionLanguage, language => { prefs.captionLanguage = language; }), more),
       notice,
       h('div', { class: 'modal-actions sticky' }, cancel, start),
     );

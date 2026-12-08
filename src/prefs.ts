@@ -1,3 +1,4 @@
+import { captionLanguage, type CaptionLanguage, type CaptionQuality } from './models';
 import type { BubbleConfig, QualityId } from './lib/layout';
 import { DEFAULT_BUBBLE } from './lib/layout';
 
@@ -15,7 +16,8 @@ export interface Prefs {
   floatingBar: boolean;
   captions: boolean;
   autoCaptions: boolean;
-  transcribeModel: 'tiny' | 'base';
+  captionLanguage: CaptionLanguage;
+  captionQuality: CaptionQuality;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -32,7 +34,8 @@ export const DEFAULT_PREFS: Prefs = {
   floatingBar: true,
   captions: true,
   autoCaptions: false,
-  transcribeModel: 'tiny',
+  captionLanguage: 'en',
+  captionQuality: 'small',
 };
 
 const KEY = 'loopcast.prefs.v1';
@@ -42,7 +45,7 @@ export function loadPrefs(): Prefs {
     const raw = localStorage.getItem(KEY);
     if (!raw) return { ...DEFAULT_PREFS };
     const parsed = JSON.parse(raw) as Partial<Prefs>;
-    return { ...DEFAULT_PREFS, ...parsed, bubble: { ...DEFAULT_BUBBLE, ...(parsed.bubble ?? {}) } };
+    return { ...DEFAULT_PREFS, ...parsed, captionLanguage: captionLanguage(parsed.captionLanguage), captionQuality: parsed.captionQuality === 'base' ? 'base' : 'small', bubble: { ...DEFAULT_BUBBLE, ...(parsed.bubble ?? {}) } };
   } catch {
     return { ...DEFAULT_PREFS };
   }

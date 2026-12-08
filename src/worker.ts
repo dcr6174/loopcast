@@ -3,7 +3,7 @@
 // one-time model download from Hugging Face; the browser caches the files afterwards.
 import { env, pipeline, type AutomaticSpeechRecognitionPipeline } from '@huggingface/transformers';
 import { mergeChunks, planChunks, SAMPLE_RATE, type ChunkResult } from './lib/whisperChunks';
-import { MODELS, type WorkerRequest, type WorkerResponse } from './models';
+import { speechModel, type WorkerRequest, type WorkerResponse } from './models';
 
 declare const self: DedicatedWorkerGlobalScope;
 env.allowLocalModels = false;
@@ -24,9 +24,9 @@ async function hasWebGPU(): Promise<boolean> {
   }
 }
 
-async function load(model: keyof typeof MODELS) {
+async function load(model: ReturnType<typeof speechModel>) {
   const preferGpu = await hasWebGPU();
-  const key = `${model}:${preferGpu}`;
+  const key = `${model.id}:${preferGpu}`;
   if (cached?.key === key) return cached;
   const files = new Map<string, { loaded: number; total: number }>();
   const progress_callback = (p: { status: string; file?: string; loaded?: number; total?: number }) => {
@@ -42,8 +42,8 @@ async function load(model: keyof typeof MODELS) {
     }
   };
   const attempt = async (device: 'webgpu' | 'wasm') => {
-    post({ type: 'status', message: `Loading Whisper ${MODELS[model].label} (${device === 'webgpu' ? 'WebGPU' : 'WebAssembly'})…` });
-    const asr = (await pipeline('automatic-speech-recognition', MODELS[model].id, {
+    post({ type: 'status', message: `Loading ${model.id.split('/')[1]} (${device === 'webgpu' ? 'WebGPU' : 'WebAssembly'})…` });
+    const asr = (await pipeline('automatic-speech-recognition', model.id, {
       device,
       dtype: device === 'webgpu' ? { encoder_model: 'fp32', decoder_model_merged: 'q4' } : 'q8',
       progress_callback,
@@ -72,13 +72,14 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
   const req = e.data;
   if (req.type !== 'transcribe') return;
   try {
-    const { asr, device } = await load(req.model);
+    const model = speechModel(req.language, req.quality);
+    const { asr, device } = await load(model);
     post({ type: 'ready', device });
     const chunks = planChunks(req.audio.length, SAMPLE_RATE, 30, 5);
     const results: ChunkResult[] = [];
     for (let i = 0; i < chunks.length; i++) {
       const c = chunks[i];
-      const out = (await asr(req.audio.subarray(c.start, c.end), { return_timestamps: true })) as {
+      const out = (await asr(req.audio.subarray(c.start, c.end), { ...model.generation, return_timestamps: true })) as {
         text: string;
         chunks?: { timestamp: [number, number | null]; text: string }[];
       };

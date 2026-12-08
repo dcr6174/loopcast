@@ -2,7 +2,10 @@
 import type { ChunkBackend, StoredChunk } from './lib/chunkstore';
 import type { Segment } from './lib/subtitles';
 
+import type { CaptionLanguage } from './models';
+
 export interface Transcript {
+  language?: CaptionLanguage;
   segments: Segment[];
   model: string;
   device: string;
