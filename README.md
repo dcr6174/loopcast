@@ -19,14 +19,27 @@ Loopcast records your screen in a desktop browser. Add your voice and a camera b
 | Feature | Options |
 | --- | --- |
 | Capture quality | Smooth up to 720p, Sharp up to 1080p, or Source size. Optional 60 fps. |
-| Camera and pen | Drag the bubble, choose a corner, adjust its size or shape, and mirror it. New camera recordings save two versions. Both include audio and pen marks. Earlier camera recordings contain only the version with the bubble. |
+| Camera and pen | Drag the bubble, choose a corner, adjust its size or shape, and mirror it. New camera recordings save two versions. Both include pen marks and any recorded audio. Earlier camera recordings contain only the version with the bubble. |
 | Audio and video timing | For a consistent device delay, record a clap and open **More options → Audio and video timing**. Delay audio if you hear the clap first, or delay video if you see it first. Choose an offset up to 500 ms. |
 | Playback and trimming | Change playback speed, select a range, and save a separate clip. A trimmed copy retains available camera versions and subtitles at the new timestamps. |
 | Downloads | Choose **With camera bubble** or **Without camera bubble**. The file is MP4 or WebM, depending on the recording browser. Clips with sound can also export a WAV. Conversion, subtitled exports and trimming re-encode in real time. |
 
 ## Subtitles and transcripts
 
-Enable **English subtitles** in capture setup to generate captions when you save. For an existing clip with audio, open **CC** or **Transcript** and choose **Generate English subtitles**. The first use downloads a speech model from Hugging Face. Recognition runs on your device using WebGPU or WebAssembly.
+Enable **Automatic subtitles** in capture setup and select the **Spoken language**. To caption an existing recording, open **Transcript**, select the language and choose **Generate subtitles**. For existing captions, use **Regenerate** to change the model or language. The current transcript stays available until the replacement finishes.
+
+| Spoken language | Recognition |
+| --- | --- |
+| English, including India, US and UK | These choices share the English Whisper Small model. The selected region is stored on the caption track. **Faster download** selects Whisper Base. |
+| Telugu · తెలుగు | The dedicated Koyal Telugu recognizer generates timed captions in Telugu script. Its first download is about 201 MB. |
+| Hindi, Tamil, Kannada, Malayalam, Marathi, Bengali, Gujarati and Urdu | Multilingual Whisper transcribes in the selected language. |
+| Spanish, French, German, Portuguese, Arabic, Chinese, Japanese, Korean and Italian | The same multilingual model is reused across these languages. |
+
+Speech runs on your device. Models download from Hugging Face and are cached when browser storage permits. English and multilingual Whisper use WebGPU or WebAssembly. The Telugu recognizer uses WebAssembly. Select **Edit captions** to correct names or misheard words while keeping the timestamps. Saved corrections appear during playback and in subsequent downloads.
+
+Telugu recognition uses Adalat AI’s Koyal Telugu ASR and its NeMo audio front end. The ONNX weights are licensed under CC BY 4.0. [Original model and references](https://huggingface.co/adalat-ai/koyal-te-120m-1.0) · [ONNX release](https://huggingface.co/adalat-ai/koyal-te-120m-1.0-onnx) · [Browser reference implementation](https://huggingface.co/spaces/adalat-ai/Koyal-browser-demo) · [License](https://creativecommons.org/licenses/by/4.0/)
+
+The player and video exporter include the Noto Sans Telugu font. [Font license](public/licenses/noto-sans-telugu.txt)
 
 In the player, **CC** toggles subtitles. Search the transcript and select a timestamped line to jump to that moment. Open **Download → Subtitled video** to make the words visible in the video itself, with or without the camera where available. Choose **SRT** or **VTT** for a separate subtitle track, or **TXT** for the transcript.
 

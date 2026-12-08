@@ -5,6 +5,7 @@ import { icon, type IconName } from '../icons';
 import { formatSize } from '../lib/format';
 import { QUALITIES } from '../lib/layout';
 import { clearPrefs, loadPrefs, savePrefs } from '../prefs';
+import { subtitleControls } from './captionControls';
 import { syncControl } from './syncControl';
 import { pipSupported } from '../recordingBar';
 import { showShortcuts } from './shortcutsDialog';
@@ -34,7 +35,10 @@ function defaults(): HTMLElement {
     setting('s-60', 'fps60', '60 frames per second', 'Capture faster movement in larger files.'),
     setting('s-sys', 'systemAudio', 'Computer sound', 'Include shared audio when the browser offers it.'),
     setting('s-count', 'countdown', 'Countdown', 'Count down three seconds before capture.'),
-    setting('s-captions', 'autoCaptions', 'Automatic English subtitles', 'Generate subtitles on this device after saving. The speech model downloads on first use.'),
+    setting('s-captions', 'autoCaptions', 'Automatic subtitles', 'Generate subtitles on this device after saving. The speech model downloads on first use.'),
+    subtitleControls(prefs.captionLanguage, prefs.captionQuality,
+      language => { prefs.captionLanguage = language; savePrefs(prefs); },
+      quality => { prefs.captionQuality = quality; savePrefs(prefs); }),
     pipSupported() ? setting('s-pip', 'floatingBar', 'Floating controls', 'Keep the recording controls above other windows when supported.') : null);
 }
 
@@ -61,7 +65,7 @@ function privacy(): HTMLElement {
   return h('section', { class: 'settings-card' }, h('h2', null, 'Privacy'),
     item('lock', 'Stored in this browser', 'Recordings, thumbnails, ink and transcripts stay in this browser profile. Download a copy to use it elsewhere.'),
     item('mic', 'You control the inputs', 'The microphone and camera start off each session. You choose the screen, window or tab to share.'),
-    item('captions', 'On-device subtitles', 'When you generate subtitles, Loopcast downloads an English speech model from Hugging Face. Your audio is processed locally.'),
+    item('captions', 'On-device subtitles', 'When you generate subtitles, Loopcast downloads the selected speech model from Hugging Face. Your audio is processed locally.'),
     h('a', { class: 'plink', href: 'https://github.com/dcr6174/loopcast', target: '_blank', rel: 'noopener' }, 'View source on GitHub'));
 }
 
