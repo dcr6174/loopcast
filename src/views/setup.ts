@@ -51,6 +51,12 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
     let meterCtx: AudioContext | undefined;
     let meterRaf = 0;
     let started = false;
+    let closed = false;
+    let micRequest = 0;
+    let camRequest = 0;
+    let micPending = false;
+    let camPending = false;
+    const syncStart = () => { start.disabled = micPending || camPending; };
 
     const notice = h('p', { class: 'notice', role: 'alert', hidden: true });
     const showNotice = (msg: string) => {
@@ -106,6 +112,9 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
     };
 
     const setupMic = async (on: boolean) => {
+      const request = ++micRequest;
+      micPending = on;
+      syncStart();
       stopMeter();
       stopStream(micStream);
       micStream = undefined;
@@ -113,8 +122,11 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
       prefs.mic = on;
       if (!on) return;
       try {
-        micStream = await getMic(prefs.micId || undefined);
+        const stream = await getMic(prefs.micId || undefined);
+        if (closed || request !== micRequest) { stopStream(stream); return; }
+        micStream = stream;
         const devs = await listDevices('audioinput');
+        if (closed || request !== micRequest) return;
         const current = micStream.getAudioTracks()[0]?.getSettings().deviceId ?? '';
         micSelectHolder.replaceChildren(
           select('mic-device', 'Microphone device', devs, prefs.micId || current, async (id) => {
@@ -126,10 +138,15 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
         showNotice('');
         announce('Microphone on');
       } catch (err) {
+        if (closed || request !== micRequest) return;
+        stopStream(micStream);
+        micStream = undefined;
         prefs.mic = false;
         micRow.input.checked = false;
         micDetail.hidden = true;
         showNotice(describeMediaError(err, 'microphone'));
+      } finally {
+        if (request === micRequest) { micPending = false; syncStart(); }
       }
     };
     const micRow = switchRow({ id: 'opt-mic', iconName: 'mic', title: 'Microphone', desc: 'Record your voice', checked: false, onChange: (v) => void setupMic(v) });
@@ -215,6 +232,9 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
     camDetail.append(camSelectHolder, stage, h('p', { class: 'hint' }, 'Drag the bubble anywhere. It is baked into the recording.'), bubbleControls);
 
     const setupCam = async (on: boolean) => {
+      const request = ++camRequest;
+      camPending = on;
+      syncStart();
       stopStream(camStream);
       camStream = undefined;
       bubbleVideo.srcObject = null;
@@ -222,10 +242,13 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
       prefs.camera = on;
       if (!on) return;
       try {
-        camStream = await getCamera(prefs.cameraId || undefined);
+        const stream = await getCamera(prefs.cameraId || undefined);
+        if (closed || request !== camRequest) { stopStream(stream); return; }
+        camStream = stream;
         bubbleVideo.srcObject = camStream;
         void bubbleVideo.play().catch(() => undefined);
         const devs = await listDevices('videoinput');
+        if (closed || request !== camRequest) return;
         const current = camStream.getVideoTracks()[0]?.getSettings().deviceId ?? '';
         camSelectHolder.replaceChildren(
           select('cam-device', 'Camera device', devs, prefs.cameraId || current, async (id) => {
@@ -237,10 +260,15 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
         requestAnimationFrame(layoutBubble);
         announce('Camera on');
       } catch (err) {
+        if (closed || request !== camRequest) return;
+        stopStream(camStream);
+        camStream = undefined;
         prefs.camera = false;
         camRow.input.checked = false;
         camDetail.hidden = true;
         showNotice(describeMediaError(err, 'camera'));
+      } finally {
+        if (request === camRequest) { camPending = false; syncStart(); }
       }
     };
     const camRow = switchRow({ id: 'opt-cam', iconName: 'camera', title: 'Camera', desc: 'Show yourself in a bubble', checked: false, onChange: (v) => void setupCam(v) });
@@ -294,6 +322,9 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
     );
 
     const finish = (result?: SetupResult) => {
+      closed = true;
+      micRequest++;
+      camRequest++;
       stopMeter();
       if (!result) {
         stopStream(micStream);
@@ -311,6 +342,7 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
     });
     cancel.addEventListener('click', modal.close);
     start.addEventListener('click', () => {
+      if (closed || micPending || camPending) return;
       started = true;
       savePrefs(prefs);
       finish({ prefs, micStream, camStream });
