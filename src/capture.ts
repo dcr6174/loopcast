@@ -7,7 +7,7 @@ import { RecordingInk } from './ink';
 import { bubbleRect, coverCrop, fitRect, outputSize, qualityById, type BubbleConfig, type QualityId } from './lib/layout';
 import { pickMime, type MimeChoice } from './lib/mime';
 import { defaultTitle } from './lib/format';
-import { frameToJpeg } from './media';
+import { frameToJpeg, prepareRecordedAudio } from './media';
 
 export interface CaptureOptions {
   systemAudio: boolean;
@@ -71,6 +71,8 @@ export class CaptureSession {
   state: 'new' | 'ready' | 'recording' | 'paused' | 'stopped' = 'new';
   readonly id = newId();
   notices: string[] = [];
+  timingNotice?: string;
+  private disposed = false;
   hasSystemAudio = false;
 
   private primary?: RecordingOutput;
@@ -195,10 +197,17 @@ export class CaptureSession {
   }
 
   private drawFrame(force = false): void {
-    if (!this.primary || this.state === 'stopped' || (this.state === 'paused' && !force)) return;
+    if (!this.primary || this.state === 'stopped') return;
     const now = performance.now();
     if (!force && now - this.lastDraw < this.frameInterval - 2) return;
     this.lastDraw = now;
+    const stamp = Math.round(now * 1000);
+    if (this.state === 'paused' && !force) {
+      // Keep the output clock running with the last visible picture while the recorders are paused.
+      this.primary.frameReady(stamp);
+      this.clean?.frameReady(stamp);
+      return;
+    }
     const { ctx, canvas } = this.primary;
     const cw = { w: canvas.width, h: canvas.height };
     const base = this.clean ?? this.primary;
@@ -239,7 +248,6 @@ export class CaptureSession {
       ctx.drawImage(this.ink.layer, 0, 0);
       this.clean?.ctx.drawImage(this.ink.layer, 0, 0);
     }
-    const stamp = this.screen.presentationTime;
     this.primary.frameReady(stamp);
     this.clean?.frameReady(stamp);
     if (this.state === 'recording') {
@@ -306,10 +314,10 @@ export class CaptureSession {
 
   resume(): void {
     if (this.state !== 'paused') return;
-    for (const o of this.outputs()) o.recorder.resume();
-    this.drawFrame(true);
     this.segmentStart = performance.now();
     this.state = 'recording';
+    this.drawFrame(true);
+    for (const o of this.outputs()) o.recorder.resume();
   }
 
   private autoStop(reason: EndReason, message?: string): void {
@@ -337,13 +345,15 @@ export class CaptureSession {
     try {
       await Promise.all(this.outputs().map(o => o.stop()));
       if (!wasRecording || !this.primary) return undefined;
+      this.dispose();
       const [blob, screen] = await Promise.all([this.primary.assemble(), this.clean?.assemble()]);
       if (!blob) throw new CaptureError('Nothing was recorded. Try recording for at least a second.', 'other');
-      const meta = await finalizeRecording(this.id, blob, {
-        duration: Math.round(duration * 10) / 10,
-        thumb: this.thumb,
-        chunks: this.primary.writer.count,
-      }, screen);
+      const saved = await prepareRecordedAudio(blob, screen, Math.round(duration * 10) / 10, this.hasAudio);
+      if (this.hasAudio && !saved.timingRepaired) this.timingNotice = 'Saved the original audio because this browser could not rebuild its timing.';
+      const meta = await finalizeRecording(this.id, saved.blob, {
+        duration: saved.duration, mime: saved.blob.type, timingRepaired: saved.timingRepaired,
+        thumb: this.thumb, chunks: this.primary.writer.count,
+      }, saved.screen);
       return meta;
     } finally {
       this.dispose();
@@ -366,6 +376,8 @@ export class CaptureSession {
   }
 
   private dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.ticker?.postMessage({ start: 0 });
     this.ticker?.terminate();
     this.ticker = undefined;

@@ -24,6 +24,7 @@ export interface Meta {
   size: number;
   hasAudio: boolean;
   hasCamera: boolean;
+  timingRepaired?: boolean;
   screenBytes?: number;
   width: number;
   height: number;

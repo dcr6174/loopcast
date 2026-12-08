@@ -1,7 +1,7 @@
 import { chunkBackend, deleteRecording, finalizeRecording, screenKey, getMeta, type Meta } from './db';
 import { withOwnership } from './ownership';
 import { assembleChunks, estimateRecoveredDuration } from './lib/chunkstore';
-import { makeThumb } from './media';
+import { makeThumb, prepareRecordedAudio } from './media';
 
 /** Turns an interrupted recording's saved chunks into a normal library entry. */
 export async function recoverRecording(meta: Meta): Promise<Meta | undefined> {
@@ -34,7 +34,8 @@ async function recoverUnfinished(meta: Meta): Promise<Meta | undefined> {
   const duration = estimateRecoveredDuration({ savedDuration: meta.duration, chunks: asm.used, startedAt: meta.createdAt, updatedAt: meta.updatedAt, chunkSeconds: 1 });
   const thumb = (primary.used && meta.thumb) || await makeThumb(blob, meta.mime);
   const alternate = primary.used && screen?.used ? new Blob(screen.blobs, { type: meta.mime }) : undefined;
-  return finalizeRecording(meta.id, blob, {
-    duration, thumb, chunks: asm.used, hasCamera: !!primary.used && meta.hasCamera, title: `${meta.title} (recovered)`,
-  }, alternate);
+  const saved = await prepareRecordedAudio(blob, alternate, duration, meta.hasAudio);
+  return finalizeRecording(meta.id, saved.blob, {
+    duration: saved.duration, mime: saved.blob.type, timingRepaired: saved.timingRepaired, thumb, chunks: asm.used, hasCamera: !!primary.used && meta.hasCamera, title: `${meta.title} (recovered)`,
+  }, saved.screen);
 }
