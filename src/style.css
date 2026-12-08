@@ -6,7 +6,7 @@
   --bg: #07090d;
   --surface: #10141b;
   --surface-2: #171c26;
-  --glass: rgba(20, 25, 35, 0.72);
+  --glass: rgba(18, 22, 31, 0.92);
   --border: rgba(255, 255, 255, 0.09);
   --border-strong: rgba(255, 255, 255, 0.18);
   --text: #f3f5f9;
@@ -31,7 +31,7 @@
     --bg: #f3f4f8;
     --surface: #ffffff;
     --surface-2: #f0f2f7;
-    --glass: rgba(255, 255, 255, 0.78);
+    --glass: rgba(255, 255, 255, 0.92);
     --border: rgba(16, 24, 40, 0.1);
     --border-strong: rgba(16, 24, 40, 0.22);
     --text: #10141c;
@@ -193,7 +193,7 @@ body.is-recording .glow { animation: none; }
 .modal-head h2 { font-size: 1.3rem; letter-spacing: -0.03em; }
 .modal-body { padding: 8px 24px 0; overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 14px; align-content: start; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 0 20px; }
-.modal-actions.sticky { position: sticky; bottom: 0; margin: 0 -24px; padding: 14px 24px 20px; background: linear-gradient(transparent, var(--surface) 38%); }
+.modal-actions.sticky { position: sticky; bottom: 0; margin: 0 -24px; padding: 14px 24px 20px; background: linear-gradient(transparent, var(--surface-solid, var(--surface)) 30%); }
 .modal-body > p { color: var(--muted); }
 .sec { display: grid; gap: 10px; padding-bottom: 8px; }
 .sec h3 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); display: flex; align-items: center; gap: 8px; }
