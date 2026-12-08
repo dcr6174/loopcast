@@ -1,0 +1,61 @@
+import type { BubbleConfig, QualityId } from './lib/layout';
+import { DEFAULT_BUBBLE } from './lib/layout';
+
+export interface Prefs {
+  quality: QualityId;
+  fps60: boolean;
+  countdown: boolean;
+  systemAudio: boolean;
+  mic: boolean;
+  micId: string;
+  camera: boolean;
+  cameraId: string;
+  bubble: BubbleConfig;
+  floatingBar: boolean;
+  captions: boolean;
+  transcribeModel: 'tiny' | 'base';
+}
+
+export const DEFAULT_PREFS: Prefs = {
+  quality: 'smooth',
+  fps60: false,
+  countdown: true,
+  systemAudio: true,
+  mic: false,
+  micId: '',
+  camera: false,
+  cameraId: '',
+  bubble: DEFAULT_BUBBLE,
+  floatingBar: true,
+  captions: true,
+  transcribeModel: 'tiny',
+};
+
+const KEY = 'loopcast.prefs.v1';
+
+export function loadPrefs(): Prefs {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return { ...DEFAULT_PREFS };
+    const parsed = JSON.parse(raw) as Partial<Prefs>;
+    return { ...DEFAULT_PREFS, ...parsed, bubble: { ...DEFAULT_BUBBLE, ...(parsed.bubble ?? {}) } };
+  } catch {
+    return { ...DEFAULT_PREFS };
+  }
+}
+
+export function savePrefs(p: Prefs): void {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(p));
+  } catch {
+    /* private mode: preferences just will not persist */
+  }
+}
+
+export function clearPrefs(): void {
+  try {
+    localStorage.removeItem(KEY);
+  } catch {
+    /* ignore */
+  }
+}
