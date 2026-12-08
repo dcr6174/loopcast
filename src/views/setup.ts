@@ -63,9 +63,12 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
     };
 
     const notice = h('p', { class: 'notice', role: 'alert', hidden: true });
-    const showNotice = (msg: string) => {
-      notice.textContent = msg;
-      notice.hidden = !msg;
+    const messages = new Map<string, string>();
+    const showNotice = (source: 'microphone' | 'camera' | 'screen', message = '') => {
+      if (message) messages.set(source, message);
+      else messages.delete(source);
+      notice.textContent = Array.from(messages.values()).join(' ');
+      notice.hidden = messages.size === 0;
     };
 
     // ---- Microphone ------------------------------------------------------------------
@@ -201,6 +204,7 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
     const camRow = switchRow({ id: 'opt-cam', iconName: 'camera', title: 'Camera', desc: 'Show yourself in a bubble', checked: false, onChange: (v) => void setDevice('camera', v) });
 
     async function setDevice(kind: 'microphone' | 'camera', on: boolean) {
+      showNotice(kind);
       const isMic = kind === 'microphone';
       const device = isMic ? mic : cam;
       const row = isMic ? micRow : camRow;
@@ -223,6 +227,7 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
         updateStart();
         const stream = await request;
         if (!stream || !modal.dialog.open) return;
+        updateStart();
         if (isMic) startMeter(stream);
         else {
           bubbleVideo.srcObject = stream;
@@ -242,7 +247,7 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
         if (!modal.dialog.open) return;
         row.input.checked = false;
         await setDevice(kind, false);
-        showNotice(describeMediaError(err, kind));
+        showNotice(kind, describeMediaError(err, kind));
       } finally {
         updateStart();
       }
@@ -312,6 +317,7 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
     cancel.addEventListener('click', modal.close);
     start.addEventListener('click', async () => {
       if (start.disabled || finished) return;
+      showNotice('screen');
       sharing = true;
       updateStart();
       // Call the picker directly in the click handler, while user activation is valid.
@@ -328,7 +334,7 @@ export function openSetup(initial: Prefs): Promise<SetupResult | undefined> {
         resolve({ prefs, display, micStream: mic.take(), camStream: cam.take() });
         modal.close();
       } catch (err) {
-        if (modal.dialog.open) showNotice((err as Error).message);
+        if (modal.dialog.open) showNotice('screen', (err as Error).message);
       } finally {
         sharing = false;
         body.inert = false;
