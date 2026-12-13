@@ -60,3 +60,9 @@ describe('exports', () => {
     expect(toVTT([])).toBe('WEBVTT\n\n');
   });
 });
+
+it('uses a finite cue duration when a transcript end is missing', () => {
+  const incomplete = [{ start: 12, end: Number.NaN, text: 'Closing words' }];
+  expect(toSRT(incomplete)).toContain('00:00:12,000 --> 00:00:12,500');
+  expect(toVTT(incomplete)).toContain('00:00:12.000 --> 00:00:12.500');
+});

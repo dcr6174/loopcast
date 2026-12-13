@@ -34,7 +34,8 @@ export function normalizeCues(segments: Segment[], minLen = 0.5): Segment[] {
   const sorted = segments.filter((s) => s.text.trim()).sort((a, b) => a.start - b.start);
   for (let i = 0; i < sorted.length; i++) {
     const s = sorted[i];
-    let end = Math.max(s.end, s.start + minLen);
+    const fallback = s.start + minLen;
+    let end = Number.isFinite(s.end) ? Math.max(s.end, fallback) : fallback;
     const next = sorted[i + 1];
     if (next && end > next.start && next.start > s.start) end = next.start;
     out.push({ start: s.start, end, text: s.text.trim().replace(/\s+/g, ' ') });
