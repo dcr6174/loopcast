@@ -1,5 +1,7 @@
 # Loopcast
 
+For a quick check, record a test tab for a few seconds, stop, then play the saved clip from the library. Download the original before clearing site data. If a transcript segment has no usable end time, the subtitle exporter uses half a second, shortened when the next cue starts earlier.
+
 Loopcast records your screen in a desktop browser. Add your voice and a camera bubble, trim a clip, and export the video or captions. Recordings are saved in the browser profile where you make them.
 
 [Open the recording studio](https://dcr6174.github.io/loopcast/)
